@@ -1,0 +1,195 @@
+package issuestats
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestLoadConfig(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		toml          string
+		wantErrSubstr string
+		check         func(t *testing.T, cfg Config)
+	}{
+		{
+			name:          "empty file applies defaults and requires a repo",
+			toml:          "",
+			wantErrSubstr: "repo",
+			check: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if cfg.Timezone != "Asia/Shanghai" {
+					t.Fatalf("timezone = %q", cfg.Timezone)
+				}
+				if cfg.WeekStart != "Friday" || cfg.Weekday != time.Friday {
+					t.Fatalf("week start = %q weekday %v", cfg.WeekStart, cfg.Weekday)
+				}
+				if cfg.DBPath != "issuestats.db" {
+					t.Fatalf("db path = %q", cfg.DBPath)
+				}
+				if cfg.Listen != "127.0.0.1:8080" {
+					t.Fatalf("listen = %q", cfg.Listen)
+				}
+				if cfg.Location == nil || cfg.Location.String() != "Asia/Shanghai" {
+					t.Fatalf("location = %v", cfg.Location)
+				}
+			},
+		},
+		{
+			name: "monday week start",
+			toml: `
+week_start = "Monday"
+[[repo]]
+name = "owner/name"
+query = "label:type/bug"
+`,
+			check: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if cfg.WeekStart != "Monday" || cfg.Weekday != time.Monday {
+					t.Fatalf("week start = %q weekday %v", cfg.WeekStart, cfg.Weekday)
+				}
+			},
+		},
+		{
+			name: "friday week start is canonical",
+			toml: `
+week_start = "friday"
+[[repo]]
+name = "owner/name"
+query = "label:type/bug"
+`,
+			check: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if cfg.WeekStart != "Friday" || cfg.Weekday != time.Friday {
+					t.Fatalf("week start = %q weekday %v", cfg.WeekStart, cfg.Weekday)
+				}
+			},
+		},
+		{
+			name:          "unknown timezone",
+			toml:          "timezone = \"Not/AZone\"\n[[repo]]\nname = \"owner/name\"\nquery = \"label:type/bug\"\n",
+			wantErrSubstr: "timezone",
+		},
+		{
+			name:          "listen is not host:port",
+			toml:          "listen = \"not-an-address\"\n[[repo]]\nname = \"owner/name\"\nquery = \"label:type/bug\"\n",
+			wantErrSubstr: "listen",
+		},
+		{
+			name:          "empty query",
+			toml:          "[[repo]]\nname = \"owner/name\"\nquery = \"   \"\n",
+			wantErrSubstr: "query",
+		},
+		{
+			name:          "repo missing slash",
+			toml:          "[[repo]]\nname = \"owner\"\nquery = \"label:type/bug\"\n",
+			wantErrSubstr: "name",
+		},
+		{
+			name:          "repo empty left side",
+			toml:          "[[repo]]\nname = \"/b\"\nquery = \"label:type/bug\"\n",
+			wantErrSubstr: "name",
+		},
+		{
+			name:          "repo empty right side",
+			toml:          "[[repo]]\nname = \"a/\"\nquery = \"label:type/bug\"\n",
+			wantErrSubstr: "name",
+		},
+		{
+			name:          "repo trailing space",
+			toml:          "[[repo]]\nname = \"a/b \"\nquery = \"label:type/bug\"\n",
+			wantErrSubstr: "name",
+		},
+		{
+			name:          "repo extra slash",
+			toml:          "[[repo]]\nname = \"a/b/c\"\nquery = \"label:type/bug\"\n",
+			wantErrSubstr: "name",
+		},
+		{
+			name: "valid repo",
+			toml: `
+[[repo]]
+name = "owner/name"
+query = "label:type/bug"
+severity_labels = ["minor", "moderate", "major"]
+component_labels = ["sql", "storage"]
+`,
+			check: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if len(cfg.Repos) != 1 || cfg.Repos[0].Name != "owner/name" || cfg.Repos[0].Query != "label:type/bug" {
+					t.Fatalf("repos = %+v", cfg.Repos)
+				}
+			},
+		},
+		{name: "rejects is:open", toml: repoQuery("is:open"), wantErrSubstr: "query"},
+		{name: "rejects -is:closed", toml: repoQuery("-is:closed"), wantErrSubstr: "query"},
+		{name: "rejects created qualifier", toml: repoQuery("(created:2020-01-01..2020-01-02"), wantErrSubstr: "query"},
+		{name: "rejects repo qualifier", toml: repoQuery("repo:a/b"), wantErrSubstr: "query"},
+		{name: "rejects CLOSED qualifier", toml: repoQuery("CLOSED:"), wantErrSubstr: "query"},
+		{name: "allows label closed", toml: repoQuery("label:closed")},
+		{name: "allows label created-at", toml: repoQuery("label:created-at")},
+		{
+			name: "label in both lists",
+			toml: `
+[[repo]]
+name = "owner/name"
+query = "label:type/bug"
+severity_labels = ["Major"]
+component_labels = ["major"]
+`,
+			wantErrSubstr: "label",
+		},
+		{
+			name: "repeated severity label",
+			toml: `
+[[repo]]
+name = "owner/name"
+query = "label:type/bug"
+severity_labels = ["major", "Major"]
+`,
+			wantErrSubstr: "label",
+		},
+		{
+			name: "duplicate repo name",
+			toml: `
+[[repo]]
+name = "owner/name"
+query = "label:type/bug"
+[[repo]]
+name = "owner/name"
+query = "label:type/bug"
+`,
+			wantErrSubstr: "name",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "issuestats.toml")
+			if err := os.WriteFile(path, []byte(tt.toml), 0o644); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+			cfg, err := LoadConfig(path)
+			if tt.wantErrSubstr == "" {
+				if err != nil {
+					t.Fatalf("LoadConfig: %v", err)
+				}
+			} else if err == nil || !strings.Contains(strings.ToLower(err.Error()), tt.wantErrSubstr) {
+				t.Fatalf("LoadConfig error = %v, want substring %q", err, tt.wantErrSubstr)
+			}
+			if tt.check != nil {
+				tt.check(t, cfg)
+			}
+		})
+	}
+}
+
+func repoQuery(query string) string {
+	return "[[repo]]\nname = \"owner/name\"\nquery = '" + query + "'\n"
+}

@@ -1,0 +1,202 @@
+package issuestats
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"go.uber.org/zap"
+)
+
+func TestServer(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	handler := NewHandler(cfg, "/tmp/issuestats.toml", nil, func() time.Time { return now })
+
+	body, code := get(handler, "/api/summary")
+	if code != http.StatusOK || !strings.Contains(body, `"initialized":false`) || !strings.Contains(body, `"owner/a"`) {
+		t.Fatalf("missing database %d %s", code, body)
+	}
+
+	body, code = get(handler, "/api/summary?repo=nope")
+	if code != http.StatusBadRequest {
+		t.Fatalf("unknown repo %d %s", code, body)
+	}
+	body, code = get(handler, "/api/summary?severity=nope")
+	if code != http.StatusBadRequest {
+		t.Fatalf("unknown severity %d %s", code, body)
+	}
+
+	page, code := get(handler, "/")
+	if code != http.StatusOK {
+		t.Fatalf("page %d", code)
+	}
+	for _, text := range []string{"All repos", "All severities", "New by week", "Fixed by week", "open count appears after init or sync runs during the current week"} {
+		if !strings.Contains(page, text) {
+			t.Fatalf("page missing %q", text)
+		}
+	}
+	if strings.Contains(page, "<button") || strings.Contains(page, "https://") || strings.Contains(page, "http://") {
+		t.Fatalf("page has a button or an external URL")
+	}
+
+	store := openTestStore(t)
+	mixed := cfg
+	mixed.Repos = cfg.Repos[:2]
+	mixedRows := cloneRows(rows)
+	mixedRows.Initialized = map[string]time.Time{"owner/a": rows.Initialized["owner/a"]}
+	writeRows(t, store, mixed, mixedRows)
+	mixedHandler := NewHandler(mixed, "issuestats.toml", store, func() time.Time { return now })
+
+	body, code = get(mixedHandler, "/api/summary?repo=owner/b")
+	if code != http.StatusOK || !strings.Contains(body, `"initialized":false`) || !strings.Contains(body, `"repos_needing_init":["owner/b"]`) {
+		t.Fatalf("one uninitialized repo %d %s", code, body)
+	}
+	var single UninitializedBody
+	if err := json.Unmarshal([]byte(body), &single); err != nil {
+		t.Fatal(err)
+	}
+	if len(single.Repos) != 2 {
+		t.Fatalf("repos = %+v", single.Repos)
+	}
+
+	body, code = get(mixedHandler, "/api/summary?repo=all")
+	if code != http.StatusOK {
+		t.Fatalf("all %d %s", code, body)
+	}
+	var all Summary
+	if err := json.Unmarshal([]byte(body), &all); err != nil {
+		t.Fatal(err)
+	}
+	if !all.Initialized || len(all.ReposNeedingInit) != 1 || all.ReposNeedingInit[0] != "owner/b" || len(all.Repos) != 2 {
+		t.Fatalf("mixed = %+v", all)
+	}
+
+	full := openTestStore(t)
+	writeRows(t, full, cfg, rows)
+	fullHandler := NewHandler(cfg, "issuestats.toml", full, func() time.Time { return now })
+	omitted, code := get(fullHandler, "/api/summary?repo=all")
+	explicit, explicitCode := get(fullHandler, "/api/summary?repo=all&severity=all")
+	if code != http.StatusOK || explicitCode != http.StatusOK {
+		t.Fatalf("omitted severity %d %d\n%s\n%s", code, explicitCode, omitted, explicit)
+	}
+	var omittedSummary, explicitSummary Summary
+	if err := json.Unmarshal([]byte(omitted), &omittedSummary); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(explicit), &explicitSummary); err != nil {
+		t.Fatal(err)
+	}
+	if omittedSummary.Severity != "all" || explicitSummary.Severity != "all" || omittedSummary.NewThisWeek != explicitSummary.NewThisWeek || omittedSummary.FixedThisWeek != explicitSummary.FixedThisWeek {
+		t.Fatalf("omitted %+v explicit %+v", omittedSummary, explicitSummary)
+	}
+	loaded, err := full.LoadRows(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Summarize(cfg, "all", "", now, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Summary
+	if err := json.Unmarshal([]byte(omitted), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.NewThisWeek != want.NewThisWeek || got.FixedThisWeek != want.FixedThisWeek || got.ExistingOpen == nil || want.ExistingOpen == nil || *got.ExistingOpen != *want.ExistingOpen {
+		t.Fatalf("http %+v want new %d fixed %d open %v", got, want.NewThisWeek, want.FixedThisWeek, want.ExistingOpen)
+	}
+}
+
+func TestServeSettingsMismatch(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "issuestats.db")
+	store, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Within(context.Background(), func(tx *Tx) error {
+		return tx.SaveSettings(context.Background(), "UTC", "Monday")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	loc := mustLoc(t)
+	cfg := Config{
+		Timezone: "Asia/Shanghai", WeekStart: "Friday", Weekday: time.Friday, Location: loc,
+		DBPath: dbPath, Listen: "127.0.0.1:0",
+		Repos: []RepoConfig{{Name: "owner/name", Query: "label:type/bug"}},
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(context.Background(), cfg, "issuestats.toml", zap.NewNop())
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "UTC") || !strings.Contains(err.Error(), "Asia/Shanghai") || !strings.Contains(err.Error(), "Monday") || !strings.Contains(err.Error(), "Friday") {
+			t.Fatalf("mismatch error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("serve blocked instead of rejecting the stored calendar")
+	}
+}
+
+func get(handler http.Handler, path string) (string, int) {
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec.Body.String(), rec.Code
+}
+
+func writeRows(t *testing.T, store *SQLiteStore, cfg Config, rows StoredRows) {
+	t.Helper()
+	err := store.Within(context.Background(), func(tx *Tx) error {
+		for _, repo := range cfg.Repos {
+			id, err := tx.UpsertRepo(context.Background(), repo.Name, repo.Query)
+			if err != nil {
+				return err
+			}
+			if err := tx.UpsertIssues(context.Background(), id, rows.Issues[repo.Name]); err != nil {
+				return err
+			}
+			byWeek := map[string][]WeekEvent{}
+			for _, event := range rows.Events[repo.Name] {
+				byWeek[event.WeekStart] = append(byWeek[event.WeekStart], WeekEvent{Number: event.Number, Kind: event.Kind})
+			}
+			for week, events := range byWeek {
+				if err := tx.ReplaceWeekEvents(context.Background(), id, week, events); err != nil {
+					return err
+				}
+			}
+			numbers := map[string][]int{}
+			for _, snap := range rows.Snapshots[repo.Name] {
+				numbers[snap.WeekStart] = append(numbers[snap.WeekStart], snap.Number)
+			}
+			for week, list := range numbers {
+				if err := tx.ReplaceSnapshot(context.Background(), id, week, list); err != nil {
+					return err
+				}
+			}
+			for _, stats := range rows.Stats[repo.Name] {
+				if err := tx.PutWeekStats(context.Background(), id, stats); err != nil {
+					return err
+				}
+			}
+			if at, ok := rows.Initialized[repo.Name]; ok {
+				if err := tx.MarkInitialized(context.Background(), id, at); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("write rows: %v", err)
+	}
+}

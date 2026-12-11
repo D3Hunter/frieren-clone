@@ -1,0 +1,10 @@
+timezone = "Asia/Shanghai"
+week_start = "Friday"
+db_path = "issuestats.db"
+listen = "127.0.0.1:8080"
+
+[[repo]]
+name = "owner/name"
+query = 'label:type/bug'
+severity_labels = ["minor", "moderate", "major"]
+component_labels = ["sql", "storage", "planner"]

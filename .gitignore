@@ -42,5 +42,13 @@ prod.toml
 # Local planning artifacts
 docs/superpowers/plans/
 
+# Visual brainstorming companion sessions
+.superpowers/
+
 # binary
 bin/
+
+# issuestats file database
+issuestats.db
+issuestats.db-wal
+issuestats.db-shm
