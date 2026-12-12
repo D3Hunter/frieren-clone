@@ -3,6 +3,7 @@ package issuestats
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -125,6 +126,19 @@ func TestStore(t *testing.T) {
 	}
 	if _, ok := findRepo(t, store, "owner/other"); ok {
 		t.Fatal("rolled back repo was stored")
+	}
+}
+
+func TestOpenCreatesParentDir(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "nested", "stats.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("database file: %v", err)
 	}
 }
 

@@ -29,7 +29,11 @@ func TestLoadConfig(t *testing.T) {
 				if cfg.WeekStart != "Friday" || cfg.Weekday != time.Friday {
 					t.Fatalf("week start = %q weekday %v", cfg.WeekStart, cfg.Weekday)
 				}
-				if cfg.DBPath != "issuestats.db" {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if cfg.DBPath != filepath.Join(home, ".issuestats", "issuestats.db") {
 					t.Fatalf("db path = %q", cfg.DBPath)
 				}
 				if cfg.Listen != "127.0.0.1:8080" {
@@ -37,6 +41,30 @@ func TestLoadConfig(t *testing.T) {
 				}
 				if cfg.Location == nil || cfg.Location.String() != "Asia/Shanghai" {
 					t.Fatalf("location = %v", cfg.Location)
+				}
+			},
+		},
+		{
+			name: "tilde db path expands",
+			toml: "db_path = \"~/.issuestats/custom.db\"\n[[repo]]\nname = \"owner/name\"\nquery = \"label:type/bug\"\n",
+			check: func(t *testing.T, cfg Config) {
+				t.Helper()
+				home, err := os.UserHomeDir()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if cfg.DBPath != filepath.Join(home, ".issuestats", "custom.db") {
+					t.Fatalf("db path = %q", cfg.DBPath)
+				}
+			},
+		},
+		{
+			name: "relative db path stays relative",
+			toml: "db_path = \"data/issuestats.db\"\n[[repo]]\nname = \"owner/name\"\nquery = \"label:type/bug\"\n",
+			check: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if cfg.DBPath != "data/issuestats.db" {
+					t.Fatalf("db path = %q", cfg.DBPath)
 				}
 			},
 		},

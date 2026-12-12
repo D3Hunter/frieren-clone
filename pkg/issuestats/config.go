@@ -3,11 +3,17 @@ package issuestats
 import (
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
 )
+
+// defaultDBPath is under the user's home directory so a scan is not tied to the
+// directory the command was started from.
+const defaultDBPath = "~/.issuestats/issuestats.db"
 
 // RepoConfig is one GitHub repository and the labels used to classify its issues.
 type RepoConfig struct {
@@ -52,8 +58,15 @@ func LoadConfig(path string) (Config, error) {
 		cfg.WeekStart = "Friday"
 	}
 	if strings.TrimSpace(cfg.DBPath) == "" {
-		cfg.DBPath = "issuestats.db"
+		cfg.DBPath = defaultDBPath
 	}
+	// A leading ~/ is the home directory. The OS does not expand it, so leaving
+	// the default as a literal path would create a directory named "~".
+	expanded, err := expandHome(cfg.DBPath)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.DBPath = expanded
 	if strings.TrimSpace(cfg.Listen) == "" {
 		cfg.Listen = "127.0.0.1:8080"
 	}
@@ -100,6 +113,20 @@ func LoadConfig(path string) (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func expandHome(path string) (string, error) {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("db_path %q: %w", path, err)
+	}
+	if path == "~" {
+		return home, nil
+	}
+	return filepath.Join(home, path[2:]), nil
 }
 
 func validateRepoName(name string) error {

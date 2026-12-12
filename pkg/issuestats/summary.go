@@ -2,6 +2,7 @@ package issuestats
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -46,8 +47,24 @@ type ComponentSummary struct {
 	Open            *int           `json:"open"`
 	New             int            `json:"new"`
 	Fixed           int            `json:"fixed"`
+	OpenBySeverity  map[string]int `json:"open_by_severity"`
 	NewBySeverity   map[string]int `json:"new_by_severity"`
 	FixedBySeverity map[string]int `json:"fixed_by_severity"`
+}
+
+// ListedIssue is one issue in the page list. Open, New, and Fixed say which
+// current-week counts include it. Components use the same names as the
+// component table.
+type ListedIssue struct {
+	Repo       string   `json:"repo"`
+	Number     int      `json:"number"`
+	Title      string   `json:"title"`
+	URL        string   `json:"url"`
+	Severity   string   `json:"severity"`
+	Components []string `json:"components"`
+	Open       bool     `json:"open"`
+	New        bool     `json:"new"`
+	Fixed      bool     `json:"fixed"`
 }
 
 // WeekSummary is one stacked week of new and fixed counts by component.
@@ -71,6 +88,7 @@ type Summary struct {
 	SeverityOpen     []SeverityOpen     `json:"severity_open"`
 	Components       []ComponentSummary `json:"components"`
 	Weeks            []WeekSummary      `json:"weeks"`
+	Issues           []ListedIssue      `json:"issues"`
 }
 
 // UninitializedBody is the JSON body when the selection has no initialized repo.
@@ -135,16 +153,27 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 
 	severityCounts := map[string]int{}
 	componentOpen := map[string]int{}
+	openBySeverity := map[string]map[string]int{}
+	list := &listBuilder{}
+	for _, name := range selected.components {
+		openBySeverity[name] = zeroCounts(selected.severities)
+	}
 	if openKnown {
 		total := 0
 		for _, repo := range selected.initialized {
 			for _, issue := range snapshots[repo.Name] {
 				severity := canonical(Severity(issue.Labels, repo.SeverityLabels), selected.severities)
-				severityCounts[severity]++
+				if severity != "" {
+					severityCounts[severity]++
+				}
 				if severityMatches(severity, selected.severity) {
 					total++
+					list.record(repo, issue, selected, "open")
 					for _, component := range componentNames(issue, repo, selected.components) {
 						componentOpen[component]++
+						if severity != "" {
+							openBySeverity[component][severity]++
+						}
 					}
 				}
 			}
@@ -164,6 +193,7 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 	for _, name := range selected.components {
 		row := &ComponentSummary{
 			Component:       name,
+			OpenBySeverity:  openBySeverity[name],
 			NewBySeverity:   zeroCounts(selected.severities),
 			FixedBySeverity: zeroCounts(selected.severities),
 		}
@@ -191,7 +221,7 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 			if week.Start.Before(initWeek(repo, rows, cfg).Start) {
 				continue
 			}
-			if err := addWeekEvents(week, current, repo, rows.Events[repo.Name], issuesByRepo[repo.Name], selected, newBy, fixedBy, componentRows, &summary); err != nil {
+			if err := addWeekEvents(week, current, repo, rows.Events[repo.Name], issuesByRepo[repo.Name], selected, newBy, fixedBy, componentRows, &summary, list); err != nil {
 				return Summary{}, err
 			}
 		}
@@ -207,12 +237,72 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 		summary.Components[i].Fixed = row.Fixed
 		summary.Components[i].NewBySeverity = row.NewBySeverity
 		summary.Components[i].FixedBySeverity = row.FixedBySeverity
+		summary.Components[i].OpenBySeverity = row.OpenBySeverity
 		summary.Components[i].Open = row.Open
 	}
+	summary.Components = orderComponents(visibleComponents(selected.initialized, summary.Components, summary.Weeks))
+	summary.SeverityOpen = visibleSeverities(selected.initialized, summary.SeverityOpen, summary.Components)
+	summary.Issues = list.ordered(summary.Components)
 	return summary, nil
 }
 
-func addWeekEvents(week, current Week, repo RepoConfig, events []StoredEvent, issues map[int]Issue, selected selection, newBy, fixedBy map[string]int, rows map[string]*ComponentSummary, summary *Summary) error {
+func visibleComponents(repos []RepoConfig, rows []ComponentSummary, weeks []WeekSummary) []ComponentSummary {
+	configured := configuredNames(repos, func(repo RepoConfig) []string { return repo.ComponentLabels })
+	kept := []ComponentSummary{}
+	for _, row := range rows {
+		if _, ok := configured[strings.ToLower(row.Component)]; ok || componentHasCount(row, weeks) {
+			kept = append(kept, row)
+		}
+	}
+	return kept
+}
+
+func componentHasCount(row ComponentSummary, weeks []WeekSummary) bool {
+	if row.Open != nil && *row.Open > 0 || row.New > 0 || row.Fixed > 0 {
+		return true
+	}
+	for _, week := range weeks {
+		if week.NewByComponent[row.Component] > 0 || week.FixedByComponent[row.Component] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func visibleSeverities(repos []RepoConfig, items []SeverityOpen, components []ComponentSummary) []SeverityOpen {
+	configured := configuredNames(repos, func(repo RepoConfig) []string { return repo.SeverityLabels })
+	kept := []SeverityOpen{}
+	for _, item := range items {
+		if _, ok := configured[strings.ToLower(item.Severity)]; ok || severityHasCount(item, components) {
+			kept = append(kept, item)
+		}
+	}
+	return kept
+}
+
+func severityHasCount(item SeverityOpen, components []ComponentSummary) bool {
+	if item.Open != nil && *item.Open > 0 {
+		return true
+	}
+	for _, row := range components {
+		if row.OpenBySeverity[item.Severity] > 0 || row.NewBySeverity[item.Severity] > 0 || row.FixedBySeverity[item.Severity] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func configuredNames(repos []RepoConfig, labels func(RepoConfig) []string) map[string]struct{} {
+	out := map[string]struct{}{}
+	for _, repo := range repos {
+		for _, label := range labels(repo) {
+			out[strings.ToLower(label)] = struct{}{}
+		}
+	}
+	return out
+}
+
+func addWeekEvents(week, current Week, repo RepoConfig, events []StoredEvent, issues map[int]Issue, selected selection, newBy, fixedBy map[string]int, rows map[string]*ComponentSummary, summary *Summary, list *listBuilder) error {
 	seenNew := map[int]struct{}{}
 	seenFixed := map[int]struct{}{}
 	for _, event := range events {
@@ -241,9 +331,12 @@ func addWeekEvents(week, current Week, repo RepoConfig, events []StoredEvent, is
 				continue
 			}
 			summary.NewThisWeek++
+			list.record(repo, issue, selected, "new")
 			for _, name := range names {
 				rows[name].New++
-				rows[name].NewBySeverity[severity]++
+				if severity != "" {
+					rows[name].NewBySeverity[severity]++
+				}
 			}
 		case "fixed":
 			if _, ok := seenFixed[event.Number]; ok {
@@ -257,9 +350,12 @@ func addWeekEvents(week, current Week, repo RepoConfig, events []StoredEvent, is
 				continue
 			}
 			summary.FixedThisWeek++
+			list.record(repo, issue, selected, "fixed")
 			for _, name := range names {
 				rows[name].Fixed++
-				rows[name].FixedBySeverity[severity]++
+				if severity != "" {
+					rows[name].FixedBySeverity[severity]++
+				}
 			}
 		}
 	}
@@ -289,8 +385,8 @@ func prepareSelection(cfg Config, repoFilter, severityFilter string, rows Stored
 		}
 		out.needing = append(out.needing, repo.Name)
 	}
-	out.severities = labelUnion(out.initialized, func(repo RepoConfig) []string { return repo.SeverityLabels })
-	out.components = labelUnion(out.initialized, func(repo RepoConfig) []string { return repo.ComponentLabels })
+	out.severities = append(labelUnion(out.initialized, func(repo RepoConfig) []string { return repo.SeverityLabels }), observedNames(out.initialized, rows.Issues, "severity")...)
+	out.components = append(labelUnion(out.initialized, func(repo RepoConfig) []string { return repo.ComponentLabels }), observedNames(out.initialized, rows.Issues, "component")...)
 	severity, err := canonicalSeverity(severityFilter, out.severities)
 	if err != nil {
 		return selection{}, err
@@ -329,12 +425,49 @@ func labelUnion(repos []RepoConfig, labels func(RepoConfig) []string) []string {
 	for _, repo := range repos {
 		flat = append(flat, labels(repo)...)
 	}
-	return withOtherLast(flat)
+	return uniqueNames(flat)
 }
 
-func withOtherLast(labels []string) []string {
+func observedNames(repos []RepoConfig, issues map[string][]Issue, kind string) []string {
+	seen := map[string]struct{}{}
+	for _, repo := range repos {
+		list := repo.ComponentLabels
+		if kind == "severity" {
+			list = repo.SeverityLabels
+		}
+		for _, label := range list {
+			seen[strings.ToLower(label)] = struct{}{}
+		}
+	}
+	var found []string
+	for _, repo := range repos {
+		for _, issue := range issues[repo.Name] {
+			var names []string
+			if kind == "severity" {
+				if severity := Severity(issue.Labels, repo.SeverityLabels); severity != "" {
+					names = []string{severity}
+				}
+			} else {
+				names = Components(issue.Labels, repo.ComponentLabels)
+			}
+			for _, name := range names {
+				key := strings.ToLower(name)
+				if _, ok := seen[key]; ok {
+					continue
+				}
+				seen[key] = struct{}{}
+				found = append(found, name)
+			}
+		}
+	}
+	sort.Slice(found, func(i, j int) bool {
+		return strings.ToLower(found[i]) < strings.ToLower(found[j])
+	})
+	return found
+}
+
+func uniqueNames(labels []string) []string {
 	var out []string
-	var other string
 	seen := map[string]struct{}{}
 	for _, label := range labels {
 		key := strings.ToLower(label)
@@ -342,16 +475,9 @@ func withOtherLast(labels []string) []string {
 			continue
 		}
 		seen[key] = struct{}{}
-		if key == "other" {
-			other = label
-			continue
-		}
 		out = append(out, label)
 	}
-	if other == "" {
-		other = "other"
-	}
-	return append(out, other)
+	return out
 }
 
 func snapshotIssues(repo RepoConfig, week string, rows StoredRows, issues map[int]Issue) ([]Issue, bool, error) {
@@ -420,6 +546,98 @@ func canonical(name string, names []string) string {
 
 func severityMatches(got, filter string) bool {
 	return filter == "all" || strings.EqualFold(got, filter)
+}
+
+type listedKey struct {
+	repo   string
+	number int
+}
+
+type listBuilder struct {
+	byKey map[listedKey]*ListedIssue
+	keys  []listedKey
+}
+
+func (b *listBuilder) record(repo RepoConfig, issue Issue, selected selection, kind string) {
+	if b.byKey == nil {
+		b.byKey = map[listedKey]*ListedIssue{}
+	}
+	key := listedKey{repo: repo.Name, number: issue.Number}
+	item, ok := b.byKey[key]
+	if !ok {
+		components := componentNames(issue, repo, selected.components)
+		if components == nil {
+			components = []string{}
+		}
+		item = &ListedIssue{
+			Repo:       repo.Name,
+			Number:     issue.Number,
+			Title:      issue.Title,
+			URL:        issue.URL,
+			Severity:   canonical(Severity(issue.Labels, repo.SeverityLabels), selected.severities),
+			Components: components,
+		}
+		b.byKey[key] = item
+		b.keys = append(b.keys, key)
+	}
+	switch kind {
+	case "open":
+		item.Open = true
+	case "new":
+		item.New = true
+	case "fixed":
+		item.Fixed = true
+	}
+}
+
+func (b *listBuilder) ordered(components []ComponentSummary) []ListedIssue {
+	openOf := map[string]int{}
+	for _, row := range components {
+		if row.Open != nil {
+			openOf[row.Component] = *row.Open
+		}
+	}
+	items := make([]ListedIssue, 0, len(b.keys))
+	for _, key := range b.keys {
+		items = append(items, *b.byKey[key])
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		left, right := openRank(items[i], openOf), openRank(items[j], openOf)
+		if left != right {
+			return left > right
+		}
+		if items[i].Number != items[j].Number {
+			return items[i].Number > items[j].Number
+		}
+		return items[i].Repo < items[j].Repo
+	})
+	return items
+}
+
+func openRank(item ListedIssue, openOf map[string]int) int {
+	best := 0
+	for _, name := range item.Components {
+		if openOf[name] > best {
+			best = openOf[name]
+		}
+	}
+	return best
+}
+
+func orderComponents(rows []ComponentSummary) []ComponentSummary {
+	sort.SliceStable(rows, func(i, j int) bool {
+		return openValue(rows[i].Open) > openValue(rows[j].Open)
+	})
+	return rows
+}
+
+// openValue ranks a missing snapshot after a real zero. Null means the count
+// was not observed, so it must not sort above a week that was observed and is empty.
+func openValue(open *int) int {
+	if open == nil {
+		return -1
+	}
+	return *open
 }
 
 func zeroCounts(names []string) map[string]int {

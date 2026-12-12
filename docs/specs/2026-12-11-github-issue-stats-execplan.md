@@ -211,7 +211,7 @@ Files to create:
 
 - [x] Step 1. Write `config_test.go` first. One table test loads a temp TOML file. Cases:
 
-    - Empty file yields timezone `Asia/Shanghai`, week start Friday, db path `issuestats.db`, listen `127.0.0.1:8080`, and an error because there is no repo.
+    - Empty file yields timezone `Asia/Shanghai`, week start Friday, db path `~/.issuestats/issuestats.db` expanded to the home directory, listen `127.0.0.1:8080`, and an error because there is no repo.
     - `week_start = "Monday"` loads `time.Monday` and canonical `Monday`. `week_start = "friday"` loads `time.Friday` and canonical `Friday`.
     - An unknown IANA timezone is rejected. `listen = "not-an-address"` is rejected. A query that is empty after trimming is rejected.
     - Repo names `a/`, `/b`, `a/b `, and `a/b/c` are rejected. A name with no slash is rejected.
@@ -465,7 +465,7 @@ A minimal example config, saved as `issuestats.example.toml`:
 
     timezone = "Asia/Shanghai"
     week_start = "Friday"
-    db_path = "issuestats.db"
+    db_path = "~/.issuestats/issuestats.db"
     listen = "127.0.0.1:8080"
 
     [[repo]]

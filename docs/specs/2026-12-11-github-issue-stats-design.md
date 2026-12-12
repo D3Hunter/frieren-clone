@@ -82,7 +82,7 @@ Exported types and functions follow the repository doc-comment rule: the comment
 ```toml
 timezone = "Asia/Shanghai"
 week_start = "Friday"
-db_path = "issuestats.db"
+db_path = "~/.issuestats/issuestats.db"
 listen = "127.0.0.1:8080"
 
 [[repo]]
@@ -98,13 +98,13 @@ Defaults when a field is omitted:
 | --- | --- |
 | `timezone` | `Asia/Shanghai` |
 | `week_start` | `Friday` |
-| `db_path` | `issuestats.db` |
+| `db_path` | `~/.issuestats/issuestats.db` |
 | `listen` | `127.0.0.1:8080` |
 | `-config` | `issuestats.toml` |
 | `severity_labels` | empty |
 | `component_labels` | empty |
 
-A relative `db_path` is relative to the process working directory. `GITHUB_TOKEN` is read from the environment by `init` and `sync`. `serve` does not read the token.
+A `db_path` that starts with `~/` is expanded to the current user's home directory. Any other relative path is relative to the process working directory. `init` and `sync` create the parent directory when it is missing. `serve` still does not create the database file. `GITHUB_TOKEN` is read from the environment by `init` and `sync`. `serve` does not read the token.
 
 `Load` rejects the file before any GitHub call when:
 
@@ -292,9 +292,9 @@ Classification uses the labels stored on the issue and the `severity_labels` and
 
 Label comparison is case-insensitive.
 
-Severity is one value. Walk that repo's `severity_labels` in list order and take the first label the issue has. An issue with none of those labels has severity `other`. An empty `severity_labels` list makes every issue in that repo severity `other`.
+Severity is one value. Walk that repo's `severity_labels` in list order and take the first label the issue has. If none match, use the issue's first `severity/` label. An issue with no severity label is left unlabeled and is not placed in a bucket named `other`.
 
-Components are a set. The issue is in every `component_labels` entry it has. An issue with none of those labels has the single component `other`. An issue is not placed in both a named component and `other`.
+Components are a set. The issue is in every configured `component_labels` entry it has, then in every other `component/` label it has. An issue with no component label is listed under its `sig/` labels. An issue with neither is omitted from the component rows. There is no `other` component.
 
 Labels that are in neither list do not create severities or components. A status label stays off the page.
 
@@ -306,11 +306,11 @@ Totals count an issue once inside a single total. A component row counts it once
 
 Selected repos are the configured repos. `repo=all` or an empty `repo` selects every configured repo. One repo name selects that repo. A selected repo that has no `initialized_at` is not summed. When the selection includes no initialized repo, `Summarize` is not called and the HTTP layer returns the uninitialized body in section 13.
 
-The severity display list is the union of the selected initialized repos' `severity_labels`. Names are compared case-insensitively. The first spelling wins. Order is repo config order, then each repo's list order. `other` is always last. An empty union still has `other` as its only entry.
+The severity display list is the union of the selected initialized repos' `severity_labels`, then any other `severity/` label present on their issues. Names are compared case-insensitively. The first spelling wins. Order is repo config order, then each repo's list order, then the extra labels alphabetically. Configured names stay even when the count is zero. An extra label is omitted when every count is zero.
 
-The severity filter accepts `all`, `other`, and any name in that display list. An omitted or empty severity means `all`. Matching is case-insensitive. Any other value is rejected by the HTTP layer before `Summarize`. A label that exists only on a repo outside the selection is rejected.
+The severity filter accepts `all` and any name in that display list. An omitted or empty severity means `all`. Matching is case-insensitive. Any other value is rejected by the HTTP layer before `Summarize`. A label that exists only on a repo outside the selection is rejected.
 
-The severity open figures always use the full selected initialized set, ignoring the severity filter, so the mix stays visible. There is one figure per display-list entry, including `other`. Every other number respects the filter. `all` includes every severity.
+The severity open figures always use the full selected initialized set, ignoring the severity filter, so the mix stays visible. There is one figure per display-list entry. Every other number respects the filter. `all` includes every severity.
 
 A repo has a current-week open snapshot when its `week_stats` row for the current week exists and `open_count` is not null. `open_count = 0` is a snapshot. A missing row or a null `open_count` means the open count was not observed. `Summarize` returns an error if a `week_snapshots` number has no `issues` row. `init` and `sync` prevent that by writing both in one transaction.
 
@@ -326,7 +326,7 @@ Open numbers use the current week's snapshot only.
 
 The current-week cards `new_this_week` and `fixed_this_week` are the totals for the current week. Each card counts an issue once. An issue that is both new and fixed increments both cards.
 
-The component table has one row per component in the union of the selected initialized repos' `component_labels`. Names are compared case-insensitively, the first spelling wins, and order is repo config order, then each repo's list order, plus `other` last. Rows stay present when the count is zero. Each row has:
+The component table has one row per configured component label, then one row per other `component/` or fallback `sig/` label that has a count. Names are compared case-insensitively and the first spelling wins. Membership is repo config order, then each repo's list order, then the extra labels alphabetically. The rows are then ordered by open count, largest first. A null open count sorts after every number, including zero. Equal counts keep the membership order. Configured rows stay present when the count is zero. Each row has:
 
 - `open`
 - `new` and `fixed` totals for the current week
@@ -401,11 +401,12 @@ The page has:
 - A severity select: `All severities`, then the severity display list from section 12. Choosing a repo rebuilds that list. If the current severity is no longer in the list, the page sets the severity to `all` and fetches again.
 - One open figure per severity display-list entry. The example config shows minor, moderate, major, and other. An empty severity list shows only other.
 - Three current-week figures: existing open, new, fixed.
-- A component table for the current week with the severity split inside new and fixed.
+- A component table for the current week with the severity split inside new and fixed. Rows are ordered by open count, largest first.
+- An issue list for the clicked component. It opens in a fixed side panel and does not move the page, so another component row or chart slice can be clicked while the list stays put. Each row shows the issue number, title, and a link to the stored GitHub URL. Issues are ordered by issue number descending. The panel can show that component's open snapshot, issues new this week, or issues fixed this week.
 - A stacked bar chart of new issues by week and component.
 - A stacked bar chart of fixed issues by week and component.
 
-Changing either select fetches `/api/summary` again. There is no sync button. The chart script is in the embedded page and uses no external network. Stack colors are assigned in component order, with `other` last. The same component keeps the same color on both charts.
+Changing either select fetches `/api/summary` again. There is no sync button. The chart script is in the embedded page and uses no external network. Stack colors follow component order. The same component keeps the same color on both charts. Hovering a bar or a table row lists that row's counts.
 
 When open numbers are null, those cells render as an em dash and the page says that the open count appears after `init` or `sync` runs during the current week.
 
@@ -458,7 +459,7 @@ Sync tests use a fake `SearchClient`. They show that:
 Summary tests use rows in memory, no HTTP. They show that:
 
 - The first matching severity on the issue's own repo wins. The other repo's severity list is ignored.
-- A missing severity or component becomes `other`.
+- A missing severity stays unlabeled. A missing component is listed under the issue's `sig/` labels, and an unconfigured `component/` label is its own row.
 - An issue with `sql` and `storage` is in both component rows and once in `new_this_week`.
 - An issue that is both new and fixed increments both cards and both stacks.
 - A severity filter of `major` narrows the table and the weekly stacks, while `severity_open` still lists the whole display list.

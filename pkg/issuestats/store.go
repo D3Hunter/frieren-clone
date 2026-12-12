@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -33,6 +35,12 @@ type WeekStats struct {
 // Open creates the database file and schema. The file uses WAL mode so a reader
 // can run while a scan writes.
 func Open(path string) (*SQLiteStore, error) {
+	if dir := filepath.Dir(path); dir != "." && dir != "" {
+		// The default database lives in ~/.issuestats, which may not exist yet.
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("create db directory: %w", err)
+		}
+	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
