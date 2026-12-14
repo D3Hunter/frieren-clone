@@ -1,9 +1,168 @@
 package issuestats
 
 import (
+	"reflect"
 	"testing"
 	"time"
 )
+
+func TestSummarizeChartMovement(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	rows.Events["owner/a"] = append(rows.Events["owner/a"],
+		StoredEvent{WeekStart: "2026-12-04", Number: 4, Kind: "fixed"},
+		StoredEvent{WeekStart: "2026-12-11", Number: 4, Kind: "new"},
+		StoredEvent{WeekStart: "2026-12-11", Number: 4, Kind: "fixed"},
+	)
+	got, err := Summarize(cfg, "all", "all", now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		week                     string
+		newTotal, fixedTotal     int
+		newPrimary, fixedPrimary map[string]int
+	}{
+		{"2026-12-04", 1, 1, map[string]int{"sql": 1}, map[string]int{"": 1}},
+		{"2026-12-11", 3, 2, map[string]int{"sql": 1, "planner": 1, "": 1}, map[string]int{"sql": 1, "": 1}},
+	} {
+		week := weekRow(t, got, want.week)
+		if week.NewTotal != want.newTotal || week.FixedTotal != want.fixedTotal ||
+			!reflect.DeepEqual(week.NewByPrimaryComponent, want.newPrimary) || !reflect.DeepEqual(week.FixedByPrimaryComponent, want.fixedPrimary) {
+			t.Fatalf("week %s = %+v", want.week, week)
+		}
+		if sumCounts(week.NewByPrimaryComponent) != week.NewTotal || sumCounts(week.FixedByPrimaryComponent) != week.FixedTotal {
+			t.Fatalf("primary sums differ from unique totals: %+v", week)
+		}
+	}
+	current := weekRow(t, got, "2026-12-11")
+	if current.NewByComponent["sql"] != 1 || current.NewByComponent["storage"] != 1 || current.NewByComponent["planner"] != 1 || current.NewByComponent[""] != 0 {
+		t.Fatalf("legacy membership counts changed: %+v", current.NewByComponent)
+	}
+	filtered, err := Summarize(cfg, "all", "major", now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if week := weekRow(t, filtered, "2026-12-11"); week.NewTotal != 1 || week.FixedTotal != 1 || week.NewByPrimaryComponent["sql"] != 1 {
+		t.Fatalf("filtered movement = %+v", week)
+	}
+}
+
+func TestSummarizeSeverityWeeks(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	// The current issue row has a different label from the saved historical classification.
+	rows.Snapshots["owner/a"] = append(rows.Snapshots["owner/a"], StoredSnapshot{WeekStart: "2026-12-04", Number: 6, Severity: stringPtr("retired")})
+	rows.Stats["owner/a"] = append(rows.Stats["owner/a"], WeekStats{WeekStart: "2026-12-04", OpenCount: intPtr(1), SeverityRecorded: true})
+	for i := range rows.Snapshots["owner/a"] {
+		snap := &rows.Snapshots["owner/a"][i]
+		if snap.WeekStart == "2026-12-11" {
+			label := map[int]string{1: "major", 2: "minor", 3: "moderate", 4: ""}[snap.Number]
+			snap.Severity = &label
+		}
+	}
+	for i := range rows.Snapshots["owner/b"] {
+		label := "critical"
+		rows.Snapshots["owner/b"][i].Severity = &label
+	}
+	for repo, stats := range rows.Stats {
+		for i := range stats {
+			stats[i].SeverityRecorded = true
+		}
+		rows.Stats[repo] = stats
+	}
+	rows.Issues["owner/a"][0].Labels = []string{"minor", "sql", "storage"}
+	got, err := Summarize(cfg, "all", "all", now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.SeverityWeeks) != 2 {
+		t.Fatalf("severity weeks = %+v", got.SeverityWeeks)
+	}
+	first := got.SeverityWeeks[0]
+	if first.WeekStart != "2026-12-04" || first.OpenBySeverity["retired"] != 1 || first.OpenBySeverity["critical"] != 0 || first.WithoutSeverity == nil || *first.WithoutSeverity != 0 {
+		t.Fatalf("first severity week = %+v", first)
+	}
+	current := got.SeverityWeeks[1]
+	if current.WeekStart != "2026-12-11" || current.OpenBySeverity["major"] != 1 || current.OpenBySeverity["minor"] != 1 || current.OpenBySeverity["critical"] != 1 || current.WithoutSeverity == nil || *current.WithoutSeverity != 1 {
+		t.Fatalf("current severity week = %+v", current)
+	}
+	if !hasSeverity(got, "retired") {
+		t.Fatalf("historical-only severity hidden: %+v", got.SeverityOpen)
+	}
+	selected, err := Summarize(cfg, "all", "RETIRED", now, rows)
+	if err != nil || selected.Severity != "retired" || selected.SeverityWeeks[0].OpenBySeverity["retired"] != 1 {
+		t.Fatalf("select historical severity = %+v, %v", selected, err)
+	}
+	if selected.SeverityWeeks[1].OpenBySeverity["major"] != 1 {
+		t.Fatalf("severity filter changed chart history: %+v", selected.SeverityWeeks)
+	}
+	for repo, stats := range rows.Stats {
+		rows.Stats[repo] = append(stats, WeekStats{WeekStart: "2026-12-18", OpenCount: intPtr(0), SeverityRecorded: true})
+	}
+	later := now.AddDate(0, 0, 7)
+	empty, err := Summarize(cfg, "all", "all", later, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := empty.SeverityWeeks[len(empty.SeverityWeeks)-1]
+	if last.WeekStart != "2026-12-18" || last.OpenBySeverity == nil || sumCounts(last.OpenBySeverity) != 0 || last.WithoutSeverity == nil || *last.WithoutSeverity != 0 {
+		t.Fatalf("valid empty week = %+v", last)
+	}
+}
+
+func TestSummarizeSeverityGapsAndIntegrity(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	got, err := Summarize(cfg, "all", "all", now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, week := range got.SeverityWeeks {
+		if week.OpenBySeverity != nil || week.WithoutSeverity != nil {
+			t.Fatalf("legacy week should be unavailable: %+v", week)
+		}
+	}
+	rows.Stats["owner/a"] = append(rows.Stats["owner/a"], WeekStats{WeekStart: "2026-11-27", OpenCount: intPtr(0), SeverityRecorded: true})
+	rows.Initialized["owner/a"] = now.AddDate(0, 0, -14)
+	got, err = Summarize(cfg, "all", "all", now, rows)
+	if err != nil || len(got.SeverityWeeks) != 3 || got.SeverityWeeks[0].OpenBySeverity == nil || got.SeverityWeeks[1].OpenBySeverity != nil {
+		t.Fatalf("missing week gap = %+v, %v", got.SeverityWeeks, err)
+	}
+	for i := range rows.Snapshots["owner/a"] {
+		label := "minor"
+		rows.Snapshots["owner/a"][i].Severity = &label
+	}
+	rows.Stats["owner/a"][0].SeverityRecorded = true
+	got, err = Summarize(cfg, "all", "all", now, rows)
+	if err != nil || got.SeverityWeeks[2].OpenBySeverity != nil {
+		t.Fatalf("aggregate gap when repo b lacks data = %+v, %v", got.SeverityWeeks, err)
+	}
+	rows.Stats["owner/b"][0].SeverityRecorded = true
+	if _, err := Summarize(cfg, "all", "all", now, rows); err == nil || !containsText(err.Error(), "severity") {
+		t.Fatalf("nil severity in marked snapshot error = %v", err)
+	}
+	rows.Stats["owner/b"][0].OpenCount = nil
+	if _, err := Summarize(cfg, "all", "all", now, rows); err == nil || !containsText(err.Error(), "severity") {
+		t.Fatalf("nil severity in marked snapshot with unknown open count error = %v", err)
+	}
+	label := "critical"
+	rows.Snapshots["owner/b"][0].Severity = &label
+	rows.Stats["owner/b"][0].OpenCount = intPtr(2)
+	if _, err := Summarize(cfg, "all", "all", now, rows); err == nil || !containsText(err.Error(), "count") {
+		t.Fatalf("marked snapshot count mismatch error = %v", err)
+	}
+}
+
+func sumCounts(counts map[string]int) int {
+	var sum int
+	for _, count := range counts {
+		sum += count
+	}
+	return sum
+}
+
+func stringPtr(value string) *string { return &value }
 
 func TestSummarize(t *testing.T) {
 	t.Parallel()

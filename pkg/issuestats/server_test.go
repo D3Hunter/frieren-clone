@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -36,13 +37,36 @@ func TestServer(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("page %d", code)
 	}
-	for _, text := range []string{"All repos", "All severities", "New by week", "Fixed by week", "open count appears after init or sync runs during the current week"} {
+	for _, match := range regexp.MustCompile(`getElementById\("([^"]+)"\)`).FindAllStringSubmatch(page, -1) {
+		if !strings.Contains(page, `id="`+match[1]+`"`) {
+			t.Fatalf("page script refers to missing element %q", match[1])
+		}
+	}
+	for _, text := range []string{
+		"All repos", "All severities", "Weekly movement", "Open bugs by severity",
+		"new-chart", "severity-chart", "component-key", "trend-grid", "Components",
+		"open count appears after init or sync runs during the current week",
+		"No snapshot data for this range", "No movement data for this range",
+		"createElementNS", "aria-label", "<button", "issue-close",
+	} {
 		if !strings.Contains(page, text) {
 			t.Fatalf("page missing %q", text)
 		}
 	}
-	if strings.Contains(page, "<button") || strings.Contains(page, "https://") || strings.Contains(page, "http://") {
-		t.Fatalf("page has a button or an external URL")
+	pageWithoutSVGNamespace := strings.ReplaceAll(page, "http://www.w3.org/2000/svg", "")
+	if strings.Contains(pageWithoutSVGNamespace, "https://") || strings.Contains(pageWithoutSVGNamespace, "http://") || strings.Contains(page, "<script src=") {
+		t.Fatalf("page has an external URL or script")
+	}
+	if strings.Contains(page, "Math.round(max * fraction)") || !strings.Contains(page, "stroke-dasharray") {
+		t.Fatal("chart lacks distinct integer ticks or severity line patterns")
+	}
+	for _, text := range []string{"No component", "function componentColor(name)", "componentColor(row.component)", "componentColor(name)", "history begins with newly recorded snapshots", "No snapshot for "} {
+		if !strings.Contains(page, text) {
+			t.Fatalf("page missing dashboard contract %q", text)
+		}
+	}
+	if strings.Contains(page, "palette[index % palette.length]") {
+		t.Fatal("component color still depends on display order")
 	}
 
 	store := openTestStore(t)
@@ -109,6 +133,11 @@ func TestServer(t *testing.T) {
 	}
 	if got.NewThisWeek != want.NewThisWeek || got.FixedThisWeek != want.FixedThisWeek || got.ExistingOpen == nil || want.ExistingOpen == nil || *got.ExistingOpen != *want.ExistingOpen {
 		t.Fatalf("http %+v want new %d fixed %d open %v", got, want.NewThisWeek, want.FixedThisWeek, want.ExistingOpen)
+	}
+	if !strings.Contains(omitted, `"new_total":2`) || !strings.Contains(omitted, `"fixed_total":1`) ||
+		!strings.Contains(omitted, `"new_by_primary_component"`) || !strings.Contains(omitted, `"fixed_by_primary_component"`) ||
+		!strings.Contains(omitted, `"severity_weeks"`) || !strings.Contains(omitted, `"open_by_severity":null,"without_severity":null`) {
+		t.Fatalf("summary chart JSON fields missing: %s", omitted)
 	}
 }
 
