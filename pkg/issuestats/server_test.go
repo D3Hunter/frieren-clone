@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -36,13 +37,28 @@ func TestServer(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("page %d", code)
 	}
-	for _, text := range []string{"All repos", "All severities", "New by week", "Fixed by week", "open count appears after init or sync runs during the current week"} {
+	for _, match := range regexp.MustCompile(`getElementById\("([^"]+)"\)`).FindAllStringSubmatch(page, -1) {
+		if !strings.Contains(page, `id="`+match[1]+`"`) {
+			t.Fatalf("page script refers to missing element %q", match[1])
+		}
+	}
+	for _, text := range []string{
+		"All repos", "All severities", "Weekly movement", "Open bugs by severity",
+		"new-chart", "severity-chart", "component-key", "trend-grid", "Components",
+		"open count appears after init or sync runs during the current week",
+		"No snapshot data for this range", "No movement data for this range",
+		"createElementNS", "aria-label", "<button", "issue-close",
+	} {
 		if !strings.Contains(page, text) {
 			t.Fatalf("page missing %q", text)
 		}
 	}
-	if strings.Contains(page, "<button") || strings.Contains(page, "https://") || strings.Contains(page, "http://") {
-		t.Fatalf("page has a button or an external URL")
+	pageWithoutSVGNamespace := strings.ReplaceAll(page, "http://www.w3.org/2000/svg", "")
+	if strings.Contains(pageWithoutSVGNamespace, "https://") || strings.Contains(pageWithoutSVGNamespace, "http://") || strings.Contains(page, "<script src=") {
+		t.Fatalf("page has an external URL or script")
+	}
+	if strings.Contains(page, "Math.round(max * fraction)") || !strings.Contains(page, "stroke-dasharray") {
+		t.Fatal("chart lacks distinct integer ticks or severity line patterns")
 	}
 
 	store := openTestStore(t)
