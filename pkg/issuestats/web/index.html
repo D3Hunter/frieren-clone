@@ -706,13 +706,14 @@ async function load(repoChanged) {
     const response = await fetch("/api/summary?" + params.toString());
     if (version !== loadVersion) return;
     if (!response.ok) {
-      // A severity from the previous repo can be invalid in the next repo.
-      if (repoChanged && (severitySelect.value || "all") !== "all") {
+      const message = await response.text();
+      if (version !== loadVersion) return;
+      // Only an invalid severity from the previous repo warrants resetting the filter.
+      const invalidSeverity = response.status === 400 && message.startsWith("unknown severity ");
+      if (repoChanged && invalidSeverity && (severitySelect.value || "all") !== "all") {
         severitySelect.value = "all";
         return load(false);
       }
-      const message = await response.text();
-      if (version !== loadVersion) return;
       pending.hidden = false;
       pending.textContent = message;
       return;

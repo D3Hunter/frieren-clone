@@ -104,6 +104,37 @@ test('severity changes keep the selected filter on an error', async () => {
   assert.equal(requests, 1);
 });
 
+test('repo changes preserve severity and show HTTP 500 errors', async () => {
+  const page = pageHarness();
+  page.element('repo').value = 'owner/a';
+  page.element('severity').value = 'major';
+  let requests = 0;
+  page.context.fetch = async () => {
+    requests++;
+    return { ok: false, status: 500, text: async () => 'database unavailable' };
+  };
+  await page.context.load(true);
+  assert.equal(page.element('severity').value, 'major');
+  assert.equal(page.element('pending').textContent, 'database unavailable');
+  assert.equal(requests, 1);
+});
+
+test('repo changes retry all severities only for an invalid-severity 400', async () => {
+  const page = pageHarness();
+  page.element('repo').value = 'owner/a';
+  page.element('severity').value = 'major';
+  let requests = 0;
+  page.context.fetch = async () => {
+    requests++;
+    return requests === 1
+      ? { ok: false, status: 400, text: async () => 'unknown severity "major"' }
+      : { ok: true, json: async () => ({ initialized: false, repo: 'owner/a', repos: [], repos_needing_init: ['owner/a'] }) };
+  };
+  await page.context.load(true);
+  assert.equal(page.element('severity').value, 'all');
+  assert.equal(requests, 2);
+});
+
 test('drawer moves focus in on open and back to its component on close', () => {
   const page = pageHarness();
   assert.ok(/id="issue-panel"[^>]*role="dialog"[^>]*aria-labelledby="issue-name"/.test(html), 'drawer needs an accessible dialog label');
