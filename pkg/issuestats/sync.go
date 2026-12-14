@@ -45,14 +45,14 @@ func Init(ctx context.Context, cfg Config, client SearchClient, store *SQLiteSto
 			if err := tx.UpsertIssues(ctx, repoID, issues); err != nil {
 				return err
 			}
-			if err := tx.ReplaceSnapshot(ctx, repoID, week.Key, issueNumbers(issues)); err != nil {
+			if err := tx.ReplaceSnapshotWithSeverity(ctx, repoID, week.Key, issues, repo.SeverityLabels); err != nil {
 				return err
 			}
 			existing, ok, err := tx.GetWeekStats(ctx, repoID, week.Key)
 			if err != nil {
 				return err
 			}
-			stats := WeekStats{WeekStart: week.Key, OpenCount: intPtr(len(issues))}
+			stats := WeekStats{WeekStart: week.Key, OpenCount: intPtr(len(issues)), SeverityRecorded: true}
 			if ok {
 				stats.NewCount = existing.NewCount
 				stats.FixedCount = existing.FixedCount
@@ -200,14 +200,17 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 		if current {
 			// The open snapshot is replaced only for the week that is still in
 			// progress. A past week's open set was not observed at the time.
-			if err := tx.ReplaceSnapshot(ctx, repo.id, week.Key, issueNumbers(openIssues)); err != nil {
+			if err := tx.ReplaceSnapshotWithSeverity(ctx, repo.id, week.Key, openIssues, repo.cfg.SeverityLabels); err != nil {
 				return err
 			}
 			stats.OpenCount = intPtr(len(openIssues))
+			stats.SeverityRecorded = true
 		} else if existing, ok, err := tx.GetWeekStats(ctx, repo.id, week.Key); err != nil {
 			return err
 		} else if ok {
+			// Rebuilding past events must not erase the marker for a snapshot observed earlier.
 			stats.OpenCount = existing.OpenCount
+			stats.SeverityRecorded = existing.SeverityRecorded
 		}
 		return tx.PutWeekStats(ctx, repo.id, stats)
 	}); err != nil {
@@ -260,14 +263,6 @@ func filterByTime(issues []Issue, week Week, stamp func(Issue) (time.Time, bool)
 		out = append(out, issue)
 	}
 	return out
-}
-
-func issueNumbers(issues []Issue) []int {
-	numbers := make([]int, 0, len(issues))
-	for _, issue := range issues {
-		numbers = append(numbers, issue.Number)
-	}
-	return numbers
 }
 
 func intPtr(value int) *int {

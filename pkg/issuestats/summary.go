@@ -18,6 +18,7 @@ type StoredEvent struct {
 type StoredSnapshot struct {
 	WeekStart string
 	Number    int
+	Severity  *string
 }
 
 // StoredRows is the database contents Summarize reads. Map keys are repo names.

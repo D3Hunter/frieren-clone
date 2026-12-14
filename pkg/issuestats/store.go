@@ -25,11 +25,12 @@ type WeekEvent struct {
 
 // WeekStats is the saved counts for one repo week.
 type WeekStats struct {
-	WeekStart  string
-	NewCount   int
-	FixedCount int
-	OpenCount  *int
-	ScannedAt  *time.Time
+	WeekStart        string
+	NewCount         int
+	FixedCount       int
+	OpenCount        *int
+	ScannedAt        *time.Time
+	SeverityRecorded bool
 }
 
 // Open creates the database file and schema. The file uses WAL mode so a reader
@@ -99,6 +100,7 @@ CREATE TABLE IF NOT EXISTS week_snapshots (
   repo_id INTEGER NOT NULL,
   week_start TEXT NOT NULL,
   number INTEGER NOT NULL,
+  severity TEXT,
   PRIMARY KEY (repo_id, week_start, number)
 );
 CREATE TABLE IF NOT EXISTS week_stats (
@@ -108,6 +110,7 @@ CREATE TABLE IF NOT EXISTS week_stats (
   fixed_count INTEGER NOT NULL,
   open_count INTEGER,
   scanned_at TEXT,
+  severity_recorded INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (repo_id, week_start)
 );
 CREATE TABLE IF NOT EXISTS repo_sync (
@@ -120,6 +123,46 @@ CREATE TABLE IF NOT EXISTS settings (
 );`)
 	if err != nil {
 		return fmt.Errorf("migrate: %w", err)
+	}
+	if err := s.ensureColumn("week_snapshots", "severity", "severity TEXT"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("week_stats", "severity_recorded", "severity_recorded INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *SQLiteStore) ensureColumn(table, column, definition string) error {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return fmt.Errorf("inspect %s columns: %w", table, err)
+	}
+	found := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, kind string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &kind, &notnull, &defaultValue, &pk); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan %s columns: %w", table, err)
+		}
+		if name == column {
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("list %s columns: %w", table, err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close %s columns: %w", table, err)
+	}
+	if found {
+		return nil
+	}
+	if _, err := s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + definition); err != nil {
+		return fmt.Errorf("add %s.%s: %w", table, column, err)
 	}
 	return nil
 }
@@ -329,6 +372,19 @@ func (tx *Tx) ReplaceSnapshot(ctx context.Context, repoID int64, weekStart strin
 	return nil
 }
 
+// ReplaceSnapshotWithSeverity replaces one week's open snapshot and saves each issue's severity at observation time.
+func (tx *Tx) ReplaceSnapshotWithSeverity(ctx context.Context, repoID int64, weekStart string, issues []Issue, severityLabels []string) error {
+	if _, err := tx.tx.ExecContext(ctx, `DELETE FROM week_snapshots WHERE repo_id = ? AND week_start = ?`, repoID, weekStart); err != nil {
+		return fmt.Errorf("delete snapshot: %w", err)
+	}
+	for _, issue := range issues {
+		if _, err := tx.tx.ExecContext(ctx, `INSERT INTO week_snapshots(repo_id, week_start, number, severity) VALUES(?, ?, ?, ?)`, repoID, weekStart, issue.Number, Severity(issue.Labels, severityLabels)); err != nil {
+			return fmt.Errorf("insert snapshot severity: %w", err)
+		}
+	}
+	return nil
+}
+
 // SnapshotNumbers returns the issue numbers in one open snapshot.
 func (tx *Tx) SnapshotNumbers(ctx context.Context, repoID int64, weekStart string) ([]int, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT number FROM week_snapshots WHERE repo_id = ? AND week_start = ? ORDER BY number`, repoID, weekStart)
@@ -357,14 +413,15 @@ func (tx *Tx) PutWeekStats(ctx context.Context, repoID int64, stats WeekStats) e
 	if stats.ScannedAt != nil {
 		scanned = stats.ScannedAt.UTC().Format(time.RFC3339)
 	}
-	_, err := tx.tx.ExecContext(ctx, `INSERT INTO week_stats(repo_id, week_start, new_count, fixed_count, open_count, scanned_at)
-VALUES(?, ?, ?, ?, ?, ?)
+	_, err := tx.tx.ExecContext(ctx, `INSERT INTO week_stats(repo_id, week_start, new_count, fixed_count, open_count, scanned_at, severity_recorded)
+VALUES(?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(repo_id, week_start) DO UPDATE SET
   new_count = excluded.new_count,
   fixed_count = excluded.fixed_count,
   open_count = excluded.open_count,
-  scanned_at = excluded.scanned_at`,
-		repoID, stats.WeekStart, stats.NewCount, stats.FixedCount, open, scanned)
+  scanned_at = excluded.scanned_at,
+  severity_recorded = excluded.severity_recorded`,
+		repoID, stats.WeekStart, stats.NewCount, stats.FixedCount, open, scanned, stats.SeverityRecorded)
 	if err != nil {
 		return fmt.Errorf("put week stats: %w", err)
 	}
@@ -376,8 +433,8 @@ func (tx *Tx) GetWeekStats(ctx context.Context, repoID int64, weekStart string) 
 	var stats WeekStats
 	var open sql.NullInt64
 	var scanned sql.NullString
-	err := tx.tx.QueryRowContext(ctx, `SELECT new_count, fixed_count, open_count, scanned_at FROM week_stats WHERE repo_id = ? AND week_start = ?`, repoID, weekStart).
-		Scan(&stats.NewCount, &stats.FixedCount, &open, &scanned)
+	err := tx.tx.QueryRowContext(ctx, `SELECT new_count, fixed_count, open_count, scanned_at, severity_recorded FROM week_stats WHERE repo_id = ? AND week_start = ?`, repoID, weekStart).
+		Scan(&stats.NewCount, &stats.FixedCount, &open, &scanned, &stats.SeverityRecorded)
 	if err == sql.ErrNoRows {
 		return WeekStats{}, false, nil
 	}
@@ -497,7 +554,7 @@ FROM week_events e JOIN repos r ON r.id = e.repo_id ORDER BY e.week_start, e.num
 			return err
 		}
 
-		snapRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, s.week_start, s.number
+		snapRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, s.week_start, s.number, s.severity
 FROM week_snapshots s JOIN repos r ON r.id = s.repo_id ORDER BY s.number`)
 		if err != nil {
 			return fmt.Errorf("load snapshots: %w", err)
@@ -506,8 +563,12 @@ FROM week_snapshots s JOIN repos r ON r.id = s.repo_id ORDER BY s.number`)
 		for snapRows.Next() {
 			var name string
 			var snap StoredSnapshot
-			if err := snapRows.Scan(&name, &snap.WeekStart, &snap.Number); err != nil {
+			var severity sql.NullString
+			if err := snapRows.Scan(&name, &snap.WeekStart, &snap.Number, &severity); err != nil {
 				return fmt.Errorf("scan loaded snapshot: %w", err)
+			}
+			if severity.Valid {
+				snap.Severity = &severity.String
 			}
 			out.Snapshots[name] = append(out.Snapshots[name], snap)
 		}
@@ -515,7 +576,7 @@ FROM week_snapshots s JOIN repos r ON r.id = s.repo_id ORDER BY s.number`)
 			return err
 		}
 
-		statRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, s.week_start, s.new_count, s.fixed_count, s.open_count, s.scanned_at
+		statRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, s.week_start, s.new_count, s.fixed_count, s.open_count, s.scanned_at, s.severity_recorded
 FROM week_stats s JOIN repos r ON r.id = s.repo_id`)
 		if err != nil {
 			return fmt.Errorf("load stats: %w", err)
@@ -526,7 +587,7 @@ FROM week_stats s JOIN repos r ON r.id = s.repo_id`)
 			var stats WeekStats
 			var open sql.NullInt64
 			var scanned sql.NullString
-			if err := statRows.Scan(&name, &stats.WeekStart, &stats.NewCount, &stats.FixedCount, &open, &scanned); err != nil {
+			if err := statRows.Scan(&name, &stats.WeekStart, &stats.NewCount, &stats.FixedCount, &open, &scanned, &stats.SeverityRecorded); err != nil {
 				return fmt.Errorf("scan loaded stats: %w", err)
 			}
 			if open.Valid {
