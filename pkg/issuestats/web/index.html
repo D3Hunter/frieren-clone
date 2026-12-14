@@ -229,6 +229,7 @@ let currentSummary = null;
 let issueComponent = "";
 let componentButtons = new Map();
 const palette = ["#8e718f", "#78959c", "#bb8b70", "#8c9b72", "#a78378", "#7688a4", "#9e85a9", "#a49a86"];
+const neutralPalette = ["#8c8581", "#9c928d", "#78726e", "#aea39d", "#706a66", "#b9afa9"];
 const assignedComponentColors = new Map();
 const usedComponentColors = new Set();
 const svgNS = "http://www.w3.org/2000/svg";
@@ -241,21 +242,24 @@ function labelName(name) {
 }
 function componentName(name) {
   // Events without a component use an empty primary key in the summary.
-  return name === "" ? "No component" : labelName(name);
+  if (name === "") return "No component";
+  // Namespaced Other groups need their full label to remain distinguishable.
+  return labelName(name).toLowerCase() === "other" && name.includes("/") ? name : labelName(name);
 }
 function componentColor(name) {
-  // Empty and Other are separate neutral groups; named colors persist as filters change.
+  // Empty has a fixed neutral; every named component keeps its allocated color as filters change.
   if (name === "") return "#a8a29e";
-  if (labelName(name).toLowerCase() === "other") return "#8c8581";
   const key = name.toLowerCase();
   if (assignedComponentColors.has(key)) return assignedComponentColors.get(key);
+  const neutral = labelName(name).toLowerCase() === "other";
+  const choices = neutral ? neutralPalette : palette;
   let hash = 2166136261;
   for (let index = 0; index < key.length; index++) {
     hash = Math.imul(hash ^ key.charCodeAt(index), 16777619) >>> 0;
   }
   let chosen = "";
-  for (let offset = 0; offset < palette.length; offset++) {
-    const candidate = palette[(hash + offset) % palette.length];
+  for (let offset = 0; offset < choices.length; offset++) {
+    const candidate = choices[(hash + offset) % choices.length];
     if (!usedComponentColors.has(candidate)) {
       chosen = candidate;
       break;
@@ -267,7 +271,7 @@ function componentColor(name) {
     do {
       const hue = (hash + offset * 137) % 360;
       const lightness = 43 + Math.floor(offset / 360) * 4;
-      chosen = "hsl(" + hue + " 24% " + lightness + "%)";
+      chosen = "hsl(" + hue + " " + (neutral ? 8 : 24) + "% " + lightness + "%)";
       offset++;
     } while (usedComponentColors.has(chosen));
   }

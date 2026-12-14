@@ -223,3 +223,40 @@ test('visible components keep distinct colors across chart, key, table, and reor
     assert.equal(after.bars[name], before.bars[name]);
   }
 });
+
+test('distinct Other-suffix components keep separate neutral colors and labels', () => {
+  const page = pageHarness();
+  const names = ['component/other', 'sig/other'];
+  assert.notEqual(page.context.componentColor(names[0]), page.context.componentColor(names[1]));
+  assert.notEqual(page.context.componentColor(names[0]), page.context.componentColor(''));
+  const summary = {
+    severity_open: [],
+    components: names.map((component) => ({ component, open: 1, new: 1, fixed: 0,
+      open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} })),
+    weeks: [{ week_start: '2026-12-11', new_total: 2, fixed_total: 0,
+      new_by_primary_component: { 'component/other': 1, 'sig/other': 1 }, fixed_by_primary_component: {} }],
+  };
+  function readColors() {
+    page.context.renderTable(summary);
+    page.context.renderMovement(summary);
+    const table = Object.fromEntries(page.element('components').children.map((tr) => [
+      tr.children[0].children[1].textContent, tr.children[0].children[0].style.background,
+    ]));
+    const key = Object.fromEntries(page.element('component-key').children.map((item) => [
+      item.children[1].textContent, item.children[0].style.background,
+    ]));
+    const bars = Object.fromEntries(page.element('new-chart').children[0].children
+      .filter((node) => node.id === 'rect')
+      .map((node) => [node.attributes['aria-label'].split(' ')[2], node.attributes.fill]));
+    return { table, key, bars };
+  }
+  const before = readColors();
+  for (const name of names) {
+    assert.equal(before.table[name], page.context.componentColor(name));
+    assert.equal(before.key[name], before.table[name]);
+    assert.equal(before.bars[name], before.table[name]);
+  }
+  summary.components.reverse();
+  const after = readColors();
+  for (const name of names) assert.equal(after.table[name], before.table[name]);
+});
