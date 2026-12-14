@@ -275,9 +275,19 @@ function labelName(name) {
   const slash = name.lastIndexOf("/");
   return slash >= 0 ? name.slice(slash + 1) : name;
 }
-function color(index, name) {
-  if (labelName(name).toLowerCase() === "other") return "#a8a29e";
-  return palette[index % palette.length];
+function componentName(name) {
+  // Events without a component use an empty primary key in the summary.
+  return name === "" ? "No component" : labelName(name);
+}
+function componentColor(name) {
+  // Keep unclassified components neutral and independent of filter order.
+  if (name === "" || labelName(name).toLowerCase() === "other") return "#a8a29e";
+  const key = name.toLowerCase();
+  let hash = 2166136261;
+  for (let index = 0; index < key.length; index++) {
+    hash = Math.imul(hash ^ key.charCodeAt(index), 16777619) >>> 0;
+  }
+  return palette[hash % palette.length];
 }
 function severityColor(name) {
   const key = labelName(name).toLowerCase();
@@ -421,10 +431,10 @@ function renderTable(summary) {
   const body = document.getElementById("components");
   body.replaceChildren();
   const order = summary.severity_open.map(function (item) { return item.severity; });
-  summary.components.forEach(function (row, index) {
+  summary.components.forEach(function (row) {
     const tr = document.createElement("tr");
     watchTip(tr, function () {
-      const lines = [labelName(row.component)];
+      const lines = [componentName(row.component)];
       if (row.open !== null && row.open !== undefined) lines.push(splitLine("Open", row.open, row.open_by_severity, order));
       lines.push(splitLine("New", row.new, row.new_by_severity, order));
       lines.push(splitLine("Fixed", row.fixed, row.fixed_by_severity, order));
@@ -432,17 +442,21 @@ function renderTable(summary) {
     });
     const name = document.createElement("td");
     name.className = "comp";
+    const swatch = document.createElement("i");
+    swatch.className = "swatch";
+    swatch.style.background = componentColor(row.component);
+    swatch.setAttribute("aria-hidden", "true");
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = labelName(row.component);
-    button.title = "Show " + row.component + " issues";
-    button.setAttribute("aria-label", "Show " + row.component + " issues");
+    button.textContent = componentName(row.component);
+    button.title = "Show " + componentName(row.component) + " issues";
+    button.setAttribute("aria-label", "Show " + componentName(row.component) + " issues");
     button.addEventListener("click", function () {
       issueComponent = row.component;
       renderTable(summary);
       renderIssues();
     });
-    name.appendChild(button);
+    name.append(swatch, button);
     tr.appendChild(name);
     const open = document.createElement("td");
     open.className = "num";
@@ -628,7 +642,7 @@ function renderMovement(summary) {
   }))).sort();
   const ordered = summary.components.map(function (row) { return row.component; }).filter(function (name) { return names.includes(name); });
   names.forEach(function (name) { if (!ordered.includes(name)) ordered.push(name); });
-  addKey("component-key", ordered.map(function (name, index) { return [labelName(name), color(index, name)]; }));
+  addKey("component-key", ordered.map(function (name) { return [componentName(name), componentColor(name)]; }));
   [["new_total", "#624582", "New"], ["fixed_total", "#bf6845", "Fixed"]].forEach(function (series) {
     let previous = null;
     weeks.forEach(function (week, index) {
@@ -648,14 +662,14 @@ function renderMovement(summary) {
     [["new_by_primary_component", -19, "New"], ["fixed_by_primary_component", 3, "Fixed"]].forEach(function (series) {
       const counts = week[series[0]] || {};
       let offset = 0;
-      ordered.forEach(function (name, colorIndex) {
+      ordered.forEach(function (name) {
         const count = counts[name] || 0;
         if (count <= 0) return;
         const barHeight = count / maximum * 55;
         const rect = svgNode("rect", { x: chart.x(index) + series[1], y: barBase - offset - barHeight,
-          width: 16, height: barHeight, rx: 1, fill: color(colorIndex, name) });
-        const label = week.week_start + " " + series[2] + " " + name + " " + formatCount(count);
-        chartItem(rect, label, [week.week_start, series[2] + " · " + labelName(name), formatCount(count)]);
+          width: 16, height: barHeight, rx: 1, fill: componentColor(name) });
+        const label = week.week_start + " " + series[2] + " " + componentName(name) + " " + formatCount(count);
+        chartItem(rect, label, [week.week_start, series[2] + " · " + componentName(name), formatCount(count)]);
         chart.svg.appendChild(rect);
         offset += barHeight;
       });
@@ -679,7 +693,10 @@ function renderSeverity(summary) {
     empty.className = "chart-empty";
     empty.textContent = "No snapshot data for this range";
     root.appendChild(empty);
-    note.textContent = "Run init or sync to record weekly open bug snapshots.";
+    // Legacy snapshots have no saved severity, so their history cannot be reconstructed.
+    const range = weeks.length === 0 ? "the selected range" : weeks.length === 1
+      ? weeks[0].week_start : weeks[0].week_start + " to " + weeks[weeks.length - 1].week_start;
+    note.textContent = "No classified snapshots for " + range + "; history begins with newly recorded snapshots after init or sync.";
     return;
   }
   const missingWeeks = weeks.filter(function (week) { return week.open_by_severity === null; }).map(function (week) { return week.week_start; });

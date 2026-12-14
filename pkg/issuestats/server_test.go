@@ -60,6 +60,14 @@ func TestServer(t *testing.T) {
 	if strings.Contains(page, "Math.round(max * fraction)") || !strings.Contains(page, "stroke-dasharray") {
 		t.Fatal("chart lacks distinct integer ticks or severity line patterns")
 	}
+	for _, text := range []string{"No component", "function componentColor(name)", "componentColor(row.component)", "componentColor(name)", "history begins with newly recorded snapshots", "No snapshot for "} {
+		if !strings.Contains(page, text) {
+			t.Fatalf("page missing dashboard contract %q", text)
+		}
+	}
+	if strings.Contains(page, "palette[index % palette.length]") {
+		t.Fatal("component color still depends on display order")
+	}
 
 	store := openTestStore(t)
 	mixed := cfg
