@@ -6,12 +6,12 @@
 <title>Issue stats</title>
 <style>
   :root {
-    --bg: #eef1f6;
-    --surface: #ffffff;
-    --ink: #0f172a;
-    --muted: #64748b;
-    --line: #e2e8f0;
-    --shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 12px 32px rgba(15, 23, 42, 0.05);
+    --bg: #faf7f3;
+    --surface: #fffdfb;
+    --ink: #302637;
+    --muted: #786f79;
+    --line: #e9dfd9;
+    --shadow: 0 2px 5px rgba(48, 38, 55, 0.03), 0 12px 32px rgba(48, 38, 55, 0.04);
     color-scheme: light;
   }
   * { box-sizing: border-box; }
@@ -19,15 +19,12 @@
     margin: 0;
     font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     color: var(--ink);
-    background:
-      radial-gradient(900px 280px at 0% -10%, #dbe7ff 0%, transparent 60%),
-      radial-gradient(700px 240px at 100% 0%, #f3e8ff 0%, transparent 55%),
-      var(--bg);
+    background: var(--bg);
   }
-  main { max-width: 1120px; margin: 0 auto; padding: 32px 24px 64px; }
+  main { max-width: 1320px; margin: 0 auto; padding: 32px 24px 64px; }
   header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 20px; }
   .eyebrow { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-  h1 { margin: 2px 0 0; font-size: 32px; line-height: 1.1; letter-spacing: -0.04em; }
+  h1 { margin: 2px 0 0; font-size: 36px; line-height: 1.1; letter-spacing: -0.04em; }
   h2 { margin: 0 0 14px; font-size: 15px; letter-spacing: -0.02em; }
   .filters { display: flex; gap: 10px; flex-wrap: wrap; }
   label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
@@ -48,9 +45,9 @@
     margin: 0 0 14px;
     padding: 12px 14px;
     border-radius: 12px;
-    background: #fff7ed;
-    color: #9a3412;
-    border: 1px solid #fed7aa;
+    background: #fff0e6;
+    color: #8d4b30;
+    border: 1px solid #e9c4b0;
   }
   .note { background: var(--surface); color: var(--muted); border-color: var(--line); }
   .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
@@ -61,19 +58,16 @@
   }
   .kpi { position: relative; overflow: hidden; border-radius: 16px; padding: 18px 18px 16px 20px; }
   .kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
-  .kpi-open::before { background: #2563eb; }
-  .kpi-new::before { background: #d97706; }
-  .kpi-fixed::before { background: #059669; }
+  .kpi-open::before, .kpi-new::before { background: #624582; }
+  .kpi-fixed::before { background: #bf6845; }
   .kpi b, .sev b { display: block; font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
   .kpi b { font-size: 40px; line-height: 1.05; }
   .kpi span, .sev span { color: var(--muted); font-size: 13px; }
   .panel { border-radius: 16px; padding: 18px; margin-top: 12px; }
-  .mix { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: #f1f5f9; margin-bottom: 14px; }
-  .mix i { display: block; height: 100%; }
-  .severity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 10px; }
-  .sev { border-radius: 12px; padding: 12px; box-shadow: none; background: #f8fafc; }
-  .sev .mark { height: 4px; border-radius: 99px; margin-bottom: 10px; }
-  .sev b { font-size: 24px; }
+  .severity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(95px, 1fr)); gap: 6px; margin-top: 10px; }
+  .sev { border-radius: 12px; padding: 8px 10px; box-shadow: none; background: #f7f2ee; }
+  .sev .mark { height: 4px; border-radius: 99px; margin-bottom: 6px; }
+  .sev b { font-size: 19px; }
   .table-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
@@ -86,18 +80,7 @@
   .comp .swatch { margin-right: 8px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; margin-top: 6px; }
   .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; font-size: 11px; font-weight: 550; color: #334155; }
-  .chip.is-zero { opacity: 0.4; }
   .chip i, .swatch { width: 7px; height: 7px; border-radius: 99px; display: inline-block; }
-  .chart-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
-  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin: 0 0 8px; font-size: 12px; color: #334155; }
-  .legend span { display: inline-flex; align-items: center; gap: 6px; }
-  .week { display: grid; grid-template-columns: 92px minmax(0, 1fr) 32px; gap: 10px; align-items: center; margin: 0 0 10px; }
-  .week > span { font-variant-numeric: tabular-nums; font-size: 12px; color: #475569; }
-  .bar { display: flex; height: 16px; background: #f1f5f9; border-radius: 999px; overflow: hidden; }
-  .bar i { display: block; height: 100%; cursor: pointer; }
-  .bar i:hover { filter: brightness(1.15); }
-  #components tr { cursor: pointer; }
-  #components tr.is-selected td { background: #eff6ff; }
   .tip {
     position: fixed;
     z-index: 20;
@@ -137,23 +120,9 @@
   body.drawer-open main { max-width: calc(100vw - 500px); margin-left: 24px; margin-right: 476px; }
   .drawer .issue-scroll { flex: 1; min-height: 0; margin-top: 12px; overflow: auto; }
   .issue-scroll thead th { position: sticky; top: 0; background: #fff; z-index: 1; }
-  .issue-table a { color: #1d4ed8; font-weight: 650; text-decoration: none; }
+  .issue-table a { color: #624582; font-weight: 650; text-decoration: none; }
   .issue-table a:hover { text-decoration: underline; }
   .issue-table .title a { color: var(--ink); font-weight: 550; }
-  :root {
-    --bg: #faf7f3;
-    --surface: #fffdfb;
-    --ink: #302637;
-    --muted: #786f79;
-    --line: #e9dfd9;
-    --shadow: 0 2px 5px rgba(48, 38, 55, 0.03), 0 12px 32px rgba(48, 38, 55, 0.04);
-  }
-  body { background: var(--bg); }
-  main { max-width: 1320px; }
-  h1 { font-size: 36px; }
-  .kpi-open::before { background: #624582; }
-  .kpi-new::before { background: #624582; }
-  .kpi-fixed::before { background: #bf6845; }
   .trend-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; }
   .trend-grid .panel { margin-top: 0; min-width: 0; }
   .chart-scroll { overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; }
@@ -163,20 +132,11 @@
   .chart-key { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; color: var(--muted); font-size: 12px; }
   .chart-key span { display: inline-flex; align-items: center; gap: 5px; }
   .chart-key i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-  .chart-key i.line-mark { width: 20px; height: 0; border-radius: 0; border-top-width: 3px; }
+  .chart-key svg { display: inline-block; }
   .chart-scroll [tabindex]:focus-visible { outline: 2px solid #302637; outline-offset: 3px; }
-  .severity-grid { grid-template-columns: repeat(auto-fit, minmax(95px, 1fr)); gap: 6px; margin-top: 10px; }
-  .sev { padding: 8px 10px; background: #f7f2ee; }
-  .sev .mark { margin-bottom: 6px; }
-  .sev b { font-size: 19px; }
-  .mix { display: none; }
   .comp button { padding: 3px 0; border: 0; background: none; color: #624582; font: inherit; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-  #components tr { cursor: auto; }
   #components tr.is-selected td { background: #f4edf7; }
   .close { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-  .issue-table a { color: #624582; }
-  .banner { background: #fff0e6; color: #8d4b30; border-color: #e9c4b0; }
-  .note { background: var(--surface); color: var(--muted); border-color: var(--line); }
   [hidden] { display: none !important; }
   @media (max-width: 720px) {
     header, .kpis, .trend-grid { display: grid; grid-template-columns: 1fr; }
@@ -236,7 +196,7 @@
     </section>
   </div>
 </main>
-<aside id="issue-panel" class="drawer" hidden>
+<aside id="issue-panel" class="drawer" role="dialog" aria-labelledby="issue-name" hidden>
   <div class="panel-head">
     <h2><span id="issue-name">Issues</span><span id="issue-count" class="count"></span></h2>
     <button id="issue-close" class="close" type="button">Close</button>
@@ -267,8 +227,10 @@ const repoSelect = document.getElementById("repo");
 const severitySelect = document.getElementById("severity");
 let currentSummary = null;
 let issueComponent = "";
+let componentButtons = new Map();
 const palette = ["#8e718f", "#78959c", "#bb8b70", "#8c9b72", "#a78378", "#7688a4", "#9e85a9", "#a49a86"];
 const svgNS = "http://www.w3.org/2000/svg";
+const severityDashPatterns = ["", "8 4", "2 4", "10 3 2 3", "1 5"];
 let loadVersion = 0;
 
 function labelName(name) {
@@ -430,6 +392,7 @@ function chips(parent, counts, order) {
 function renderTable(summary) {
   const body = document.getElementById("components");
   body.replaceChildren();
+  componentButtons = new Map();
   const order = summary.severity_open.map(function (item) { return item.severity; });
   summary.components.forEach(function (row) {
     const tr = document.createElement("tr");
@@ -455,7 +418,9 @@ function renderTable(summary) {
       issueComponent = row.component;
       renderTable(summary);
       renderIssues();
+      document.getElementById("issue-close").focus();
     });
+    componentButtons.set(row.component, button);
     name.append(swatch, button);
     tr.appendChild(name);
     const open = document.createElement("td");
@@ -606,13 +571,15 @@ function addKey(target, entries) {
   root.replaceChildren();
   entries.forEach(function (entry) {
     const item = document.createElement("span");
-    const mark = document.createElement("i");
-    mark.style.background = entry[1];
-    if (entry[2]) {
-      mark.className = "line-mark";
-      mark.style.background = "none";
-      mark.style.borderTopStyle = entry[2];
-      mark.style.borderTopColor = entry[1];
+    let mark;
+    if (entry[2] !== undefined) {
+      mark = svgNode("svg", { width: 20, height: 6, viewBox: "0 0 20 6", "aria-hidden": "true" });
+      const sample = svgNode("line", { x1: 0, y1: 3, x2: 20, y2: 3, stroke: entry[1], "stroke-width": 3 });
+      if (entry[2]) sample.setAttribute("stroke-dasharray", entry[2]);
+      mark.appendChild(sample);
+    } else {
+      mark = document.createElement("i");
+      mark.style.background = entry[1];
     }
     item.append(mark, document.createTextNode(entry[0]));
     root.appendChild(item);
@@ -685,7 +652,7 @@ function renderSeverity(summary) {
   const showUnlabeled = weeks.some(function (week) { return week.open_by_severity !== null && (week.without_severity || 0) > 0; });
   const series = names.map(function (name) { return { name: name, color: severityColor(name) }; });
   if (showUnlabeled) series.push({ name: "No severity", color: "#958b87", unlabeled: true });
-  addKey("severity-key", series.map(function (item, index) { return [labelName(item.name), item.color, index === 0 ? "solid" : "dashed"]; }));
+  addKey("severity-key", series.map(function (item, index) { return [labelName(item.name), item.color, severityDashPatterns[index % severityDashPatterns.length]]; }));
   const available = weeks.filter(function (week) { return week.open_by_severity !== null; });
   if (available.length === 0 || series.length === 0) {
     root.replaceChildren();
@@ -705,7 +672,6 @@ function renderSeverity(summary) {
     return series.map(function (item) { return item.unlabeled ? (week.without_severity || 0) : (week.open_by_severity[item.name] || 0); });
   }));
   const chart = chartFrame("severity-chart", weeks, 238, 22, 190, maximum);
-  const dashPatterns = ["", "8 4", "2 4", "10 3 2 3", "1 5"];
   series.forEach(function (item, seriesIndex) {
     const selected = summary.severity === "all" || summary.severity === item.name;
     let previous = null;
@@ -721,7 +687,7 @@ function renderSeverity(summary) {
       if (previous) addLineSegment(chart.svg, previous, current, item.color, selected ? 2.7 : 1.5,
         previous.week + " to " + week.week_start + " " + item.name + " " + formatCount(previous.count) + " to " + formatCount(count),
         [previous.week + " to " + week.week_start, labelName(item.name) + " " + formatCount(previous.count) + " to " + formatCount(count)],
-        selected ? 1 : 0.35, dashPatterns[seriesIndex % dashPatterns.length]);
+        selected ? 1 : 0.35, severityDashPatterns[seriesIndex % severityDashPatterns.length]);
       addPoint(chart.svg, current.x, current.y, item.color, label,
         [week.week_start, labelName(item.name) + " " + formatCount(count)], selected);
       previous = { x: current.x, y: current.y, week: week.week_start, count: count };
@@ -735,29 +701,30 @@ async function load(repoChanged) {
   params.set("repo", repoSelect.value || "all");
   params.set("severity", severitySelect.value || "all");
   const pending = document.getElementById("pending");
-  let response;
+  let summary;
   try {
-    response = await fetch("/api/summary?" + params.toString());
+    const response = await fetch("/api/summary?" + params.toString());
+    if (version !== loadVersion) return;
+    if (!response.ok) {
+      // A severity from the previous repo can be invalid in the next repo.
+      if (repoChanged && (severitySelect.value || "all") !== "all") {
+        severitySelect.value = "all";
+        return load(false);
+      }
+      const message = await response.text();
+      if (version !== loadVersion) return;
+      pending.hidden = false;
+      pending.textContent = message;
+      return;
+    }
+    summary = await response.json();
+    if (version !== loadVersion) return;
   } catch (error) {
     if (version !== loadVersion) return;
     pending.hidden = false;
     pending.textContent = "Could not load issue stats. Check the server and try another selection.";
     return;
   }
-  if (version !== loadVersion) return;
-  if (!response.ok) {
-    // A severity from the previous repo is not in this repo's display list.
-    // Ask again for every severity instead of leaving the page on the error.
-    if (repoChanged && (severitySelect.value || "all") !== "all") {
-      severitySelect.value = "all";
-      return load(false);
-    }
-    pending.hidden = false;
-    pending.textContent = await response.text();
-    return;
-  }
-  const summary = await response.json();
-  if (version !== loadVersion) return;
   fillRepos(summary.repos, summary.repo);
   if (!summary.initialized) {
     currentSummary = null;
@@ -792,25 +759,25 @@ async function load(repoChanged) {
 }
 
 repoSelect.addEventListener("change", function () { load(true); });
-severitySelect.addEventListener("change", load);
+severitySelect.addEventListener("change", function () { return load(false); });
 document.getElementById("issue-set").addEventListener("change", function () {
   if (currentSummary) renderIssues();
 });
-document.getElementById("issue-close").addEventListener("click", function () {
-  issueComponent = "";
-  if (currentSummary) {
-    renderTable(currentSummary);
-    renderIssues();
-  }
-});
-document.addEventListener("keydown", function (event) {
-  if (event.key !== "Escape" || !issueComponent) return;
+function closeIssues() {
+  const previous = issueComponent;
   issueComponent = "";
   hideTip();
   if (currentSummary) {
     renderTable(currentSummary);
     renderIssues();
   }
+  const button = componentButtons.get(previous);
+  if (button) button.focus();
+}
+document.getElementById("issue-close").addEventListener("click", closeIssues);
+document.addEventListener("keydown", function (event) {
+  if (event.key !== "Escape" || !issueComponent) return;
+  closeIssues();
 });
 load();
 </script>

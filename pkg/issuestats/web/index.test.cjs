@@ -1,0 +1,150 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+const script = html.match(/<script>\s*([\s\S]*?)<\/script>/)[1].replace(/\nload\(\);\s*$/, '');
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function pageHarness() {
+  const elements = new Map();
+  const listeners = new Map();
+  const document = {
+    activeElement: null,
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, new Element(id));
+      return elements.get(id);
+    },
+    createElement(tag) { return new Element(tag); },
+    createElementNS(_namespace, tag) { return new Element(tag); },
+    createTextNode(text) { return { textContent: text }; },
+    querySelector() { return this.getElementById('issue-scroll'); },
+    addEventListener(type, callback) { listeners.set(type, callback); },
+  };
+  class Element {
+    constructor(id) {
+      this.id = id;
+      this.children = [];
+      this.listeners = new Map();
+      this.attributes = {};
+      this.style = {};
+      this.dataset = {};
+      this.hidden = false;
+      this.textContent = id === 'boot' ? JSON.stringify({ config_path: 'test.toml' }) : '';
+      this.value = id === 'issue-set' ? 'open' : 'all';
+      this.classList = { add() {}, remove() {}, toggle() {} };
+    }
+    replaceChildren(...children) { this.children = children; }
+    append(...children) { this.children.push(...children); }
+    appendChild(child) { this.children.push(child); }
+    addEventListener(type, callback) { this.listeners.set(type, callback); }
+    setAttribute(name, value) { this.attributes[name] = value; }
+    focus() { document.activeElement = this; }
+    getBoundingClientRect() { return { left: 0, top: 0, width: 10, height: 10 }; }
+  }
+  document.body = new Element('body');
+  const context = vm.createContext({
+    document,
+    window: { innerWidth: 800, innerHeight: 600 },
+    URLSearchParams,
+    fetch: async () => { throw new Error('fetch not configured'); },
+  });
+  vm.runInContext(script, context);
+  return { context, document, listeners, element: (id) => document.getElementById(id) };
+}
+
+test('body read failures show a recoverable error', async () => {
+  const page = pageHarness();
+  page.context.fetch = async () => ({ ok: false, text: async () => { throw new Error('read failed'); } });
+  await assert.doesNotReject(page.context.load(false));
+  assert.equal(page.element('pending').hidden, false);
+  assert.match(page.element('pending').textContent, /Could not load issue stats/);
+
+  page.context.fetch = async () => ({ ok: true, json: async () => { throw new Error('invalid JSON'); } });
+  await assert.doesNotReject(page.context.load(false));
+  assert.match(page.element('pending').textContent, /Could not load issue stats/);
+});
+
+test('a stale error body cannot replace a newer selection', async () => {
+  const page = pageHarness();
+  const oldBody = deferred();
+  const oldBodyStarted = deferred();
+  let requests = 0;
+  page.context.fetch = async () => {
+    requests++;
+    return requests === 1
+      ? { ok: false, text: () => { oldBodyStarted.resolve(); return oldBody.promise; } }
+      : { ok: true, json: async () => ({ initialized: false, repo: 'all', repos: [], repos_needing_init: ['owner/a'] }) };
+  };
+  const oldLoad = page.context.load(false);
+  await oldBodyStarted.promise;
+  const newLoad = page.context.load(false);
+  await newLoad;
+  const newestText = page.element('pending').textContent;
+  oldBody.resolve('stale server error');
+  await oldLoad;
+  assert.equal(page.element('pending').textContent, newestText);
+});
+
+test('severity changes keep the selected filter on an error', async () => {
+  const page = pageHarness();
+  const severity = page.element('severity');
+  severity.value = 'major';
+  let requests = 0;
+  page.context.fetch = async () => { requests++; return { ok: false, text: async () => 'bad request' }; };
+  await severity.listeners.get('change')({ type: 'change' });
+  assert.equal(severity.value, 'major');
+  assert.equal(requests, 1);
+});
+
+test('drawer moves focus in on open and back to its component on close', () => {
+  const page = pageHarness();
+  assert.ok(/id="issue-panel"[^>]*role="dialog"[^>]*aria-labelledby="issue-name"/.test(html), 'drawer needs an accessible dialog label');
+  const summary = {
+    initialized: true, severity_open: [], issues: [],
+    components: [{ component: 'sql', open: 1, new: 0, fixed: 0,
+      open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} }],
+  };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderTable(summary);
+  const button = page.element('components').children[0].children[0].children[1];
+  button.listeners.get('click')();
+  assert.equal(page.document.activeElement, page.element('issue-close'));
+  assert.equal(page.element('issue-panel').hidden, false);
+  page.element('issue-close').listeners.get('click')();
+  const restored = page.element('components').children[0].children[0].children[1];
+  assert.equal(page.document.activeElement, restored);
+  restored.listeners.get('click')();
+  page.listeners.get('keydown')({ key: 'Escape' });
+  assert.equal(page.document.activeElement, page.element('components').children[0].children[0].children[1]);
+});
+
+test('severity legend samples use the plotted line dash patterns', () => {
+  const page = pageHarness();
+  const summary = {
+    severity: 'all',
+    severity_open: ['minor', 'major', 'critical'].map((severity) => ({ severity, open: 1 })),
+    severity_weeks: [
+      { week_start: '2026-12-04', open_by_severity: { minor: 1, major: 1, critical: 1 }, without_severity: 0 },
+      { week_start: '2026-12-11', open_by_severity: { minor: 1, major: 1, critical: 1 }, without_severity: 0 },
+    ],
+  };
+  page.context.renderSeverity(summary);
+  const keys = page.element('severity-key').children;
+  const chartLines = page.element('severity-chart').children[0].children
+    .filter((node) => node.id === 'line' && node.attributes['pointer-events'] === 'none');
+  assert.equal(keys.length, 3);
+  for (let index = 0; index < keys.length; index++) {
+    const mark = keys[index].children[0];
+    assert.equal(mark.id, 'svg');
+    assert.equal(mark.children[0].attributes['stroke-dasharray'] || '', chartLines[index].attributes['stroke-dasharray'] || '');
+  }
+});
