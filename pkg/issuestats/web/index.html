@@ -229,6 +229,8 @@ let currentSummary = null;
 let issueComponent = "";
 let componentButtons = new Map();
 const palette = ["#8e718f", "#78959c", "#bb8b70", "#8c9b72", "#a78378", "#7688a4", "#9e85a9", "#a49a86"];
+const assignedComponentColors = new Map();
+const usedComponentColors = new Set();
 const svgNS = "http://www.w3.org/2000/svg";
 const severityDashPatterns = ["", "8 4", "2 4", "10 3 2 3", "1 5"];
 let loadVersion = 0;
@@ -242,14 +244,36 @@ function componentName(name) {
   return name === "" ? "No component" : labelName(name);
 }
 function componentColor(name) {
-  // Keep unclassified components neutral and independent of filter order.
-  if (name === "" || labelName(name).toLowerCase() === "other") return "#a8a29e";
+  // Empty and Other are separate neutral groups; named colors persist as filters change.
+  if (name === "") return "#a8a29e";
+  if (labelName(name).toLowerCase() === "other") return "#8c8581";
   const key = name.toLowerCase();
+  if (assignedComponentColors.has(key)) return assignedComponentColors.get(key);
   let hash = 2166136261;
   for (let index = 0; index < key.length; index++) {
     hash = Math.imul(hash ^ key.charCodeAt(index), 16777619) >>> 0;
   }
-  return palette[hash % palette.length];
+  let chosen = "";
+  for (let offset = 0; offset < palette.length; offset++) {
+    const candidate = palette[(hash + offset) % palette.length];
+    if (!usedComponentColors.has(candidate)) {
+      chosen = candidate;
+      break;
+    }
+  }
+  if (!chosen) {
+    // The base palette is full; muted HSL shades extend it without reassigning earlier names.
+    let offset = 0;
+    do {
+      const hue = (hash + offset * 137) % 360;
+      const lightness = 43 + Math.floor(offset / 360) * 4;
+      chosen = "hsl(" + hue + " 24% " + lightness + "%)";
+      offset++;
+    } while (usedComponentColors.has(chosen));
+  }
+  assignedComponentColors.set(key, chosen);
+  usedComponentColors.add(chosen);
+  return chosen;
 }
 function severityColor(name) {
   const key = labelName(name).toLowerCase();

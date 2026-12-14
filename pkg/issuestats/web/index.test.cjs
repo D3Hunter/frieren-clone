@@ -179,3 +179,47 @@ test('severity legend samples use the plotted line dash patterns', () => {
     assert.equal(mark.children[0].attributes['stroke-dasharray'] || '', chartLines[index].attributes['stroke-dasharray'] || '');
   }
 });
+
+test('visible components keep distinct colors across chart, key, table, and reorder', () => {
+  const page = pageHarness();
+  const names = ['planner', 'tikv', 'sql', 'storage', 'executor', 'ddl', 'pd', 'backup', 'import', 'query', 'optimizer', 'server'];
+  const colors = names.map((name) => page.context.componentColor(name));
+  assert.equal(new Set(colors).size, names.length, 'visible component colors must not collide');
+  assert.notEqual(page.context.componentColor(''), page.context.componentColor('Other'), 'neutral groups should remain distinct');
+  const rows = ['planner', 'tikv'].map((component) => ({
+    component, open: 1, new: 1, fixed: 0,
+    open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {},
+  }));
+  const summary = {
+    severity_open: [], components: rows,
+    weeks: [{ week_start: '2026-12-11', new_total: 2, fixed_total: 0,
+      new_by_primary_component: { planner: 1, tikv: 1 }, fixed_by_primary_component: {} }],
+  };
+  function readColors() {
+    page.context.renderTable(summary);
+    page.context.renderMovement(summary);
+    const table = Object.fromEntries(page.element('components').children.map((tr) => [
+      tr.children[0].children[1].textContent, tr.children[0].children[0].style.background,
+    ]));
+    const key = Object.fromEntries(page.element('component-key').children.map((item) => [
+      item.children[1].textContent, item.children[0].style.background,
+    ]));
+    const bars = Object.fromEntries(page.element('new-chart').children[0].children
+      .filter((node) => node.id === 'rect')
+      .map((node) => [node.attributes['aria-label'].split(' ')[2], node.attributes.fill]));
+    return { table, key, bars };
+  }
+  const before = readColors();
+  assert.notEqual(before.table.planner, before.table.tikv);
+  for (const name of ['planner', 'tikv']) {
+    assert.equal(before.table[name], before.key[name]);
+    assert.equal(before.table[name], before.bars[name]);
+  }
+  summary.components.reverse();
+  const after = readColors();
+  for (const name of ['planner', 'tikv']) {
+    assert.equal(after.table[name], before.table[name]);
+    assert.equal(after.key[name], before.key[name]);
+    assert.equal(after.bars[name], before.bars[name]);
+  }
+});
