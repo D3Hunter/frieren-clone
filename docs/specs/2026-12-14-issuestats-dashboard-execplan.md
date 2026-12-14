@@ -20,7 +20,7 @@ Someone opening the local stats page should see weekly new and fixed issue lines
 
 - [x] (2026-12-14 06:06 UTC) Approved the design and created this plan.
 - [x] (2026-12-14 06:18 UTC) Added additive SQLite migration and snapshot-time severity writes, with tests; spec and quality reviews passed.
-- [ ] Add summary JSON for unique weekly movement and severity history, with tests.
+- [x] (2026-12-14 06:28 UTC) Added summary JSON for unique weekly movement and severity history; spec and quality reviews passed after indexing the saved history.
 - [ ] Render and inspect the responsive dashboard and interactions.
 - [ ] Run `go test ./...`, review the diff, and record results.
 
@@ -29,6 +29,7 @@ Someone opening the local stats page should see weekly new and fixed issue lines
 - The current `weeks` component maps count memberships: an issue with two component labels appears in two components. They cannot be summed to derive unique issue totals. The new chart needs separate unique totals and primary-component maps.
 - `week_snapshots` currently saves issue numbers only, while `issues.labels_json` is overwritten. Old severity history cannot be reconstructed without making a current-label estimate, which the user declined.
 - Two processes can race while adding a missing SQLite column on the same legacy database; one may need to retry `Open` after the other migrates it. Code quality review rated this minor because the migration is one-time.
+- The new severity-history path initially rescanned all snapshots per week; commit `7c51979` indexed saved rows by repo and week. The older movement path still rescans events per week and was not changed in this milestone.
 
 ## Decision Log
 
@@ -38,7 +39,7 @@ Someone opening the local stats page should see weekly new and fixed issue lines
 
 ## Outcomes & Retrospective
 
-Storage milestone: commit `7466cd8` saves severity at snapshot time and preserves past-week snapshots. Fresh focused tests passed (`go test ./pkg/issuestats -run 'TestInit|TestSync|TestStore' -count=1`). The summary and page milestones remain pending.
+Storage milestone: commit `7466cd8` saves severity at snapshot time and preserves past-week snapshots. Fresh focused tests passed (`go test ./pkg/issuestats -run 'TestInit|TestSync|TestStore' -count=1`). Summary milestone: commits `8c5c982` and `7c51979` add chart data and index severity history. Fresh focused tests passed (`go test ./pkg/issuestats -run 'TestSummarize|TestServer' -count=1`). The page milestone remains pending.
 
 ## Context and Orientation
 
@@ -117,4 +118,4 @@ The approved design is `docs/specs/2026-12-14-issuestats-dashboard-design.md`. R
 
 Use the existing `SQLiteStore`, `Tx`, `StoredRows`, `Summarize`, and `NewHandler` interfaces. Add `Tx.ReplaceSnapshotWithSeverity(context.Context, int64, string, []Issue, []string) error`, `WeekStats.SeverityRecorded bool`, and `StoredSnapshot.Severity *string`. Add JSON fields to `WeekSummary` and `Summary` as stated in Chunk 2. The page uses only standard browser DOM and SVG APIs. No new Go module or JavaScript package is needed.
 
-Plan revision note: Initial plan created from the approved dashboard design on 2026-12-14. Review revisions added the `StoredSnapshot` file boundary, named tests, explicit count-integrity checks, visible focus feedback, an exact fixture-preview command, and working-tree checks. Numbered implementation steps replace checklists outside Progress to follow repository `PLANS.md`. The 2026-12-14 06:18 UTC revision records completed storage work and a minor migration race found in review.
+Plan revision note: Initial plan created from the approved dashboard design on 2026-12-14. Review revisions added the `StoredSnapshot` file boundary, named tests, explicit count-integrity checks, visible focus feedback, an exact fixture-preview command, and working-tree checks. Numbered implementation steps replace checklists outside Progress to follow repository `PLANS.md`. The 2026-12-14 06:18 UTC revision records completed storage work and a minor migration race found in review. The 06:28 UTC revision records summary completion and the indexing fix required by code review.
