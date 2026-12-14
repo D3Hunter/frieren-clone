@@ -227,6 +227,23 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 			first = week
 		}
 	}
+	statsByRepoWeek := make(map[string]map[string]WeekStats, len(selected.initialized))
+	snapshotsByRepoWeek := make(map[string]map[string][]StoredSnapshot, len(selected.initialized))
+	for _, repo := range selected.initialized {
+		statsByWeek := make(map[string]WeekStats, len(rows.Stats[repo.Name]))
+		for _, stats := range rows.Stats[repo.Name] {
+			// Keep the first row, matching findStats if malformed input repeats a week.
+			if _, exists := statsByWeek[stats.WeekStart]; !exists {
+				statsByWeek[stats.WeekStart] = stats
+			}
+		}
+		statsByRepoWeek[repo.Name] = statsByWeek
+		snapshotsByWeek := map[string][]StoredSnapshot{}
+		for _, snapshot := range rows.Snapshots[repo.Name] {
+			snapshotsByWeek[snapshot.WeekStart] = append(snapshotsByWeek[snapshot.WeekStart], snapshot)
+		}
+		snapshotsByRepoWeek[repo.Name] = snapshotsByWeek
+	}
 	for _, week := range WeeksFrom(first, current) {
 		movement := WeekSummary{
 			WeekStart:               week.Key,
@@ -247,18 +264,14 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 			if err := addWeekEvents(week, current, repo, rows.Events[repo.Name], issuesByRepo[repo.Name], selected, &movement, componentRows, &summary, list); err != nil {
 				return Summary{}, err
 			}
-			stats, ok := findStats(rows.Stats[repo.Name], week.Key)
+			stats, ok := statsByRepoWeek[repo.Name][week.Key]
 			if !ok || !stats.SeverityRecorded {
 				// Legacy and missing snapshots remain visible as chart gaps rather than zeroes.
 				severityAvailable = false
 				continue
 			}
-			count := 0
-			for _, snapshot := range rows.Snapshots[repo.Name] {
-				if snapshot.WeekStart != week.Key {
-					continue
-				}
-				count++
+			weekSnapshots := snapshotsByRepoWeek[repo.Name][week.Key]
+			for _, snapshot := range weekSnapshots {
 				if snapshot.Severity == nil {
 					// A marked week promises classified rows, including an explicit empty string for unlabeled issues.
 					return Summary{}, fmt.Errorf("repo %s week %s snapshot issue %d has no saved severity", repo.Name, week.Key, snapshot.Number)
@@ -274,8 +287,8 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 				severityAvailable = false
 				continue
 			}
-			if count != *stats.OpenCount {
-				return Summary{}, fmt.Errorf("repo %s week %s snapshot row count %d differs from open count %d", repo.Name, week.Key, count, *stats.OpenCount)
+			if len(weekSnapshots) != *stats.OpenCount {
+				return Summary{}, fmt.Errorf("repo %s week %s snapshot row count %d differs from open count %d", repo.Name, week.Key, len(weekSnapshots), *stats.OpenCount)
 			}
 		}
 		if severityAvailable {
