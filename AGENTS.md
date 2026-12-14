@@ -50,6 +50,9 @@ This repository rule overrides any default plan/spec output location suggested b
 # Shortcut Prompt
 
 - If the user's message clearly means "ship and reset" (for example `ship-and-reset`, `ship and reset`, `ship/reset`, or close variants), run this flow in one pass:
-  1. Run verification (`go test ./...`) and stop if it fails.
-  2. Stage all changes, commit with a concise diff-based message, and push the current branch.
-- Do not open a pull request, merge, or switch to a new branch as part of this shortcut.
+  1. On the current working branch, run verification (`go test ./...`) and stop if it fails.
+  2. Stage all changes, commit with a concise diff-based message if there are staged changes, and push the working branch.
+  3. Fetch and prune remote branches, switch to `main`, and fast-forward it from `origin/main` before merging the working branch. Stop if the update or merge cannot be completed cleanly.
+  4. Run `go test ./...` on the merged `main` and stop if it fails. Push `main` only after verification passes.
+  5. After `main` is pushed, delete the temporary working branch locally and on the remote, then create and switch to a fresh working branch from the updated `main`.
+- Do not open a pull request as part of this shortcut. Do not force-push or force-delete branches.
