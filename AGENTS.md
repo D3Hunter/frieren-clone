@@ -1,5 +1,11 @@
 # Agent Notes
 
+## Git Workflow
+
+- Make code changes locally and directly on `main`.
+- Commit and push those changes to `origin/main`.
+- Do not create a separate branch or worktree unless the user explicitly asks for one.
+
 Before changing Feishu bot command behavior, MCP integration, topic binding, or sender formatting,
 read `/Users/jujiajia/code/frieren-clone/docs/specs/2026-03-17-feishu-mcp-command-format.md` first.
 
@@ -45,14 +51,13 @@ This repository rule overrides any default plan/spec output location suggested b
 - After merging a PR and rolling out to a new workspace:
   1. Run `git fetch --prune` to remove stale remote branches.
   2. Pull the latest `main`.
-  3. Switch to a fresh new working branch created from the updated `main`.
+  3. Continue on `main` unless the user explicitly asks for a separate branch.
 
 # Shortcut Prompt
 
 - If the user's message clearly means "ship and reset" (for example `ship-and-reset`, `ship and reset`, `ship/reset`, or close variants), run this flow in one pass:
-  1. On the current working branch, run verification (`go test ./...`) and stop if it fails.
-  2. Stage all changes, commit with a concise diff-based message if there are staged changes, and push the working branch.
-  3. Fetch and prune remote branches, switch to `main`, and fast-forward it from `origin/main` before merging the working branch. Stop if the update or merge cannot be completed cleanly.
-  4. Run `go test ./...` on the merged `main` and stop if it fails. Push `main` only after verification passes.
-  5. After `main` is pushed, delete the temporary working branch locally and on the remote, then create and switch to a fresh working branch from the updated `main`.
+  1. On `main`, run verification (`go test ./...`) and stop if it fails.
+  2. Stage all changes and commit with a concise diff-based message if there are staged changes.
+  3. Fetch and prune remote branches, then fast-forward `main` from `origin/main`. Stop if the update cannot be completed cleanly.
+  4. Run `go test ./...` on the updated `main` and stop if it fails. Push `main` only after verification passes.
 - Do not open a pull request as part of this shortcut. Do not force-push or force-delete branches.
