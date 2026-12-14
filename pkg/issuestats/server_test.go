@@ -110,6 +110,11 @@ func TestServer(t *testing.T) {
 	if got.NewThisWeek != want.NewThisWeek || got.FixedThisWeek != want.FixedThisWeek || got.ExistingOpen == nil || want.ExistingOpen == nil || *got.ExistingOpen != *want.ExistingOpen {
 		t.Fatalf("http %+v want new %d fixed %d open %v", got, want.NewThisWeek, want.FixedThisWeek, want.ExistingOpen)
 	}
+	if !strings.Contains(omitted, `"new_total":2`) || !strings.Contains(omitted, `"fixed_total":1`) ||
+		!strings.Contains(omitted, `"new_by_primary_component"`) || !strings.Contains(omitted, `"fixed_by_primary_component"`) ||
+		!strings.Contains(omitted, `"severity_weeks"`) || !strings.Contains(omitted, `"open_by_severity":null,"without_severity":null`) {
+		t.Fatalf("summary chart JSON fields missing: %s", omitted)
+	}
 }
 
 func TestServeSettingsMismatch(t *testing.T) {
