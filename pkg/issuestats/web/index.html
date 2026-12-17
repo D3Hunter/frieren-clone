@@ -159,6 +159,21 @@
   .issue-table a:hover { text-decoration: underline; }
   .issue-table .title a { color: var(--ink); font-weight: 550; }
   .issue-severity { display: block; width: max-content; max-width: 100%; margin-top: 6px; padding: 2px 6px; border-left: 3px solid; border-radius: 3px; background: #f7f2ee; color: var(--muted); font-size: 11px; font-weight: 650; }
+  .issue-owner { display: block; margin-top: 7px; color: var(--muted); font-size: 11px; }
+  .issue-owner .owner-person { margin: 4px 8px 0 0; }
+  .ownership-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .ownership-count { min-width: 0; padding: 10px 12px; border-radius: 10px; background: #f7f2ee; }
+  .ownership-count b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .ownership-count span { color: var(--muted); font-size: 12px; }
+  .ownership-owners { display: grid; gap: 8px; margin-top: 12px; }
+  .ownership-row { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 12px; }
+  .owner-person { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; gap: 6px; vertical-align: middle; }
+  .owner-name { min-width: 0; overflow-wrap: anywhere; color: #624582; font-weight: 650; }
+  .owner-person a.owner-name { text-decoration: none; }
+  .owner-person a.owner-name:hover { text-decoration: underline; }
+  .owner-avatar, .owner-avatar-fallback { flex: none; width: 20px; height: 20px; border-radius: 50%; }
+  .owner-avatar-fallback { display: inline-grid; place-items: center; background: #e9dfd9; color: var(--ink); font-size: 11px; font-weight: 700; }
+  .ownership-note, .ownership-empty { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
   .trend-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; }
   .trend-grid .panel { margin-top: 0; min-width: 0; }
   .chart-scroll { overflow: hidden; padding-bottom: 4px; }
@@ -193,6 +208,7 @@
   @media (max-width: 720px) {
     header, .kpis, .trend-grid { display: grid; grid-template-columns: 1fr; }
     main { padding: 20px 14px 40px; }
+    .ownership-counts { grid-template-columns: 1fr; }
     .kpi { justify-content: start; }
     .kpi:not(:last-child) { border-right: 0; border-bottom: 1px solid var(--line); }
     .severity-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -261,6 +277,13 @@
         </div>
       </section>
     </div>
+    <section id="ownership-panel" class="panel" aria-labelledby="ownership-heading">
+      <h2 id="ownership-heading">Open bugs by owner</h2>
+      <div id="ownership-counts" class="ownership-counts"></div>
+      <div id="ownership-owners" class="ownership-owners"></div>
+      <p id="ownership-empty" class="ownership-empty" hidden></p>
+      <p id="ownership-note" class="ownership-note"></p>
+    </section>
     <section class="panel">
       <h2>Components</h2>
       <div class="table-wrap">
@@ -618,6 +641,88 @@ function issueAnchor(text, url) {
   return link;
 }
 
+function ownerPerson(person) {
+  const item = document.createElement("span");
+  item.className = "owner-person";
+  const trustedAvatar = /^https:\/\/avatars\.githubusercontent\.com(?:\/|$)/i.test(person.avatar_url || "");
+  const avatar = document.createElement(trustedAvatar ? "img" : "span");
+  if (trustedAvatar) {
+    avatar.className = "owner-avatar";
+    avatar.src = person.avatar_url;
+    avatar.alt = person.login + " avatar";
+  } else {
+    avatar.className = "owner-avatar-fallback";
+    avatar.textContent = (person.login || "?").slice(0, 1).toUpperCase();
+    avatar.setAttribute("aria-hidden", "true");
+  }
+  item.appendChild(avatar);
+  const validLogin = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(person.login || "");
+  const name = document.createElement(validLogin ? "a" : "span");
+  name.className = "owner-name";
+  if (validLogin) {
+    name.href = "https:" + "//github.com/" + person.login;
+    name.target = "_blank";
+    name.rel = "noopener";
+  }
+  name.textContent = "@" + person.login;
+  item.appendChild(name);
+  return item;
+}
+
+function renderOwnership(summary) {
+  const ownership = summary.ownership;
+  const counts = document.getElementById("ownership-counts");
+  const owners = document.getElementById("ownership-owners");
+  const empty = document.getElementById("ownership-empty");
+  const note = document.getElementById("ownership-note");
+  counts.replaceChildren();
+  [["GitHub assigned", "github_assigned"], ["PR author fallback", "pr_author_fallback"],
+    ["No owner", "no_owner"]].forEach(function (entry) {
+    const card = document.createElement("div");
+    card.className = "ownership-count";
+    const value = document.createElement("b");
+    value.textContent = ownership ? formatCount(ownership[entry[1]]) : "—";
+    const label = document.createElement("span");
+    label.textContent = entry[0];
+    card.append(value, label);
+    counts.appendChild(card);
+  });
+  owners.replaceChildren();
+  (ownership ? ownership.top_owners || [] : []).slice(0, 5).forEach(function (person) {
+    const row = document.createElement("div");
+    row.className = "ownership-row";
+    const count = document.createElement("b");
+    count.textContent = formatCount(person.count);
+    row.append(ownerPerson(person), count);
+    owners.appendChild(row);
+  });
+  empty.hidden = !ownership || owners.children.length > 0;
+  empty.textContent = empty.hidden ? "" : "No owners in this selection";
+  note.textContent = ownership
+    ? "Person counts may overlap when an issue has multiple owners."
+    : "Ownership unavailable until a current-week sync records assignment.";
+}
+
+function issueOwner(issue) {
+  const line = document.createElement("span");
+  line.className = "issue-owner";
+  // A missing array comes from a legacy scan; an explicit empty array confirms no owner.
+  const assignees = issue.assignees;
+  const authors = issue.pr_authors;
+  if (Array.isArray(assignees) && assignees.length > 0) {
+    line.textContent = "Assigned";
+    assignees.forEach(function (person) { line.appendChild(ownerPerson(person)); });
+  } else if (assignees == null || authors == null) {
+    line.textContent = "Assignment not synced";
+  } else if (authors.length > 0) {
+    line.textContent = "PR author via linked PR";
+    authors.forEach(function (person) { line.appendChild(ownerPerson(person)); });
+  } else {
+    line.textContent = "Unassigned";
+  }
+  return line;
+}
+
 function renderIssues() {
   const summary = currentSummary;
   const panel = document.getElementById("issue-panel");
@@ -670,6 +775,7 @@ function renderIssues() {
     severity.style.borderLeftColor = severityColor(issue.severity);
     severity.textContent = issue.severity ? labelName(issue.severity) : "No severity";
     title.appendChild(severity);
+    title.appendChild(issueOwner(issue));
     tr.append(number, title);
     body.appendChild(tr);
   });
@@ -1132,6 +1238,7 @@ async function load(repoChanged) {
   renderTable(summary);
   renderMovement(summary);
   renderSeverity(summary);
+  renderOwnership(summary);
   currentSummary = summary;
   renderIssues();
 }

@@ -202,6 +202,114 @@ test('issue drawer shows each issue severity beneath its title', () => {
   assert.equal(rows[0].children.length, 2, 'severity stays within the title column');
 });
 
+function ownerDrawer(issues, set = 'open') {
+  const page = pageHarness();
+  const summary = { initialized: true, severity_open: [], issues,
+    components: [{ component: 'sql', open: 1, new: 1, fixed: 1,
+      open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} }] };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.element('issue-set').value = set;
+  page.context.renderTable(summary);
+  page.element('components').children[0].listeners.get('click')({});
+  return { page, rows: page.element('issues').children };
+}
+
+function ownerIssue(owners = {}) {
+  return { number: 1, title: 'Bug', url: 'https://github.com/example/repo/issues/1',
+    severity: 'major', components: ['sql'], open: true, new: true, fixed: true,
+    assignees: [], pr_authors: [], ...owners };
+}
+
+test('drawer places all assignees below severity and ahead of PR authors', () => {
+  const { rows } = ownerDrawer([ownerIssue({
+    assignees: [{ login: 'alice', avatar_url: 'https://avatars.githubusercontent.com/u/1' },
+      { login: 'bob', avatar_url: '' }],
+    pr_authors: [{ login: 'charlie', avatar_url: '' }],
+  })]);
+  const title = rows[0].children[1];
+  assert.equal(title.children[1].textContent, 'major');
+  const owner = title.children[2];
+  assert.match(owner.textContent, /Assigned/);
+  assert.deepEqual(owner.children.map((person) => person.children.at(-1).textContent), ['@alice', '@bob']);
+  assert.equal(owner.children[0].children[0].src, 'https://avatars.githubusercontent.com/u/1');
+  assert.equal(owner.children[0].children[0].alt, 'alice avatar');
+  assert.equal(owner.children[0].children[1].href, 'https://github.com/alice');
+  assert.equal(owner.children[1].children[0].className, 'owner-avatar-fallback');
+  assert.equal(rows[0].children.length, 2);
+});
+
+test('drawer shows PR author fallback, unassigned, and unknown assignment distinctly', () => {
+  const { rows } = ownerDrawer([
+    ownerIssue({ pr_authors: [{ login: 'reviewer', avatar_url: '' }] }),
+    ownerIssue(),
+    ownerIssue({ assignees: null, pr_authors: [] }),
+    ownerIssue({ assignees: [], pr_authors: null }),
+  ]);
+  assert.match(rows[0].children[1].children[2].textContent, /PR author.*via linked PR/);
+  assert.equal(rows[0].children[1].children[2].children[0].children.at(-1).textContent, '@reviewer');
+  assert.equal(rows[1].children[1].children[2].textContent, 'Unassigned');
+  assert.equal(rows[2].children[1].children[2].textContent, 'Assignment not synced');
+  assert.equal(rows[3].children[1].children[2].textContent, 'Assignment not synced');
+});
+
+test('New and Fixed drawer views preserve null versus known-empty ownership', () => {
+  for (const set of ['new', 'fixed']) {
+    const { rows } = ownerDrawer([ownerIssue({ assignees: null, pr_authors: [] }), ownerIssue()], set);
+    assert.equal(rows[0].children[1].children[2].textContent, 'Assignment not synced');
+    assert.equal(rows[1].children[1].children[2].textContent, 'Unassigned');
+  }
+});
+
+test('owner names stay text and unsafe profile/avatar URLs are discarded', () => {
+  const { rows } = ownerDrawer([ownerIssue({ assignees: [
+    { login: 'bad/name<script>', avatar_url: 'https://avatars.githubusercontent.com.evil.test/u/1' },
+    { login: 'safe-name', avatar_url: 'javascript:alert(1)' },
+  ] })]);
+  const people = rows[0].children[1].children[2].children;
+  assert.equal(people[0].children.at(-1).id, 'span');
+  assert.equal(people[0].children.at(-1).textContent, '@bad/name<script>');
+  assert.equal(people[0].children[0].className, 'owner-avatar-fallback');
+  assert.equal(people[1].children.at(-1).href, 'https://github.com/safe-name');
+  assert.equal(people[1].children[0].className, 'owner-avatar-fallback');
+});
+
+test('ownership panel shows filtered counts and at most five top owners', () => {
+  const page = pageHarness();
+  page.context.renderOwnership({ repo: 'all', severity: 'major', ownership: {
+    github_assigned: 4, pr_author_fallback: 2, no_owner: 1,
+    top_owners: Array.from({ length: 6 }, (_, n) => ({ login: `owner${n}`, count: 6 - n,
+      avatar_url: n === 0 ? 'https://avatars.githubusercontent.com/u/1' : '' })),
+  } });
+  assert.deepEqual(page.element('ownership-counts').children.map((node) => node.children[0].textContent), ['4', '2', '1']);
+  assert.equal(page.element('ownership-owners').children.length, 5);
+  assert.equal(page.element('ownership-owners').children[0].children[0].children.at(-1).textContent, '@owner0');
+  assert.equal(page.element('ownership-owners').children[0].children[1].textContent, '6');
+  assert.match(page.element('ownership-note').textContent, /overlap/i);
+  assert.match(html, /<\/div>\s*<section[^>]*id="ownership-panel"[\s\S]*?<h2>Components<\/h2>/);
+});
+
+test('ownership panel distinguishes unavailable from known empty', () => {
+  const page = pageHarness();
+  page.context.renderOwnership({ ownership: null });
+  assert.deepEqual(page.element('ownership-counts').children.map((node) => node.children[0].textContent), ['—', '—', '—']);
+  assert.match(page.element('ownership-note').textContent, /current-week sync/i);
+  assert.equal(page.element('ownership-owners').children.length, 0);
+  page.context.renderOwnership({ ownership: { github_assigned: 0, pr_author_fallback: 0,
+    no_owner: 0, top_owners: [] } });
+  assert.deepEqual(page.element('ownership-counts').children.map((node) => node.children[0].textContent), ['0', '0', '0']);
+  assert.match(page.element('ownership-empty').textContent, /No owners/i);
+  assert.equal(page.element('ownership-empty').hidden, false);
+});
+
+test('ownership panel constrains long content at mobile widths', () => {
+  assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
+  assert.match(html, /\.ownership-counts\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(html, /\.owner-person\s*\{[^}]*min-width:\s*0/);
+  assert.match(html, /\.owner-name\s*\{[^}]*overflow-wrap:\s*anywhere/);
+  assert.match(html, /@media \(max-width: 720px\)[\s\S]*\.ownership-counts\s*\{[^}]*grid-template-columns:\s*1fr/);
+});
+
 test('components show linked PR counts and legacy unknowns', () => {
   const page = pageHarness();
   assert.match(html, /<th class="num">Open<\/th><th class="num">Linked PR<\/th>/);
