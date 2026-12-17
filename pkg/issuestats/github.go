@@ -69,7 +69,6 @@ func NewGitHubClient(token string, httpClient *http.Client, now func() time.Time
 		http:    httpClient,
 		now:     now,
 		logger:  logger,
-		wait:    time.Sleep,
 		baseURL: "https://api.github.com",
 	}
 }
@@ -206,7 +205,7 @@ func (c *GitHubClient) fetch(ctx context.Context, query string, page int) (searc
 				delay = time.Second
 			}
 			c.logger.Info("github rate limit", zap.Int("status", resp.StatusCode), zap.String("query", query), zap.Duration("delay", delay))
-			c.wait(delay)
+			c.pause(delay)
 			if waits >= 3 {
 				return searchResponse{}, fmt.Errorf("github rate limit for query %q", query)
 			}
@@ -217,11 +216,19 @@ func (c *GitHubClient) fetch(ctx context.Context, query string, page int) (searc
 			serverErrors++
 			delay := time.Duration(serverErrors) * time.Second
 			c.logger.Info("github retry", zap.Int("status", resp.StatusCode), zap.String("query", query), zap.Duration("delay", delay))
-			c.wait(delay)
+			c.pause(delay)
 		default:
 			return searchResponse{}, fmt.Errorf("github status %d for query %q: %s", resp.StatusCode, query, githubMessage(body))
 		}
 	}
+}
+
+func (c *GitHubClient) pause(delay time.Duration) {
+	if c.wait != nil {
+		c.wait(delay)
+		return
+	}
+	time.Sleep(delay)
 }
 
 func rateLimited(resp *http.Response) bool {

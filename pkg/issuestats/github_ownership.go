@@ -246,6 +246,17 @@ func (c *GitHubClient) waitGraphQL(ctx context.Context, delay time.Duration) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if c.wait == nil {
+		// The production wait uses a timer so cancellation releases its resources immediately.
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return ctx.Err()
+		}
+	}
 	// Keep the existing injectable wait hook while allowing cancellation to stop the request.
 	done := make(chan struct{})
 	go func() {
