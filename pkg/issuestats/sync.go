@@ -3,6 +3,7 @@ package issuestats
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -46,6 +47,9 @@ func Init(ctx context.Context, cfg Config, client SearchClient, store *SQLiteSto
 		if err != nil {
 			return err
 		}
+		if err := enrichCurrentOwnership(ctx, client, repo.Name, issues, nil, nil, linked); err != nil {
+			return err
+		}
 		var repoID int64
 		var alreadyInitialized bool
 		if err := store.Within(ctx, func(tx *Tx) error {
@@ -64,7 +68,7 @@ func Init(ctx context.Context, cfg Config, client SearchClient, store *SQLiteSto
 			if err != nil {
 				return err
 			}
-			stats := WeekStats{WeekStart: week.Key, OpenCount: intPtr(len(issues)), SeverityRecorded: true, LinkedPRRecorded: true}
+			stats := WeekStats{WeekStart: week.Key, OpenCount: intPtr(len(issues)), SeverityRecorded: true, LinkedPRRecorded: true, OwnershipRecorded: true}
 			if ok {
 				stats.NewCount = existing.NewCount
 				stats.FixedCount = existing.FixedCount
@@ -230,6 +234,18 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 		if err != nil {
 			return err
 		}
+		if err := enrichCurrentOwnership(ctx, client, repo.cfg.Name, openIssues, newIssues, fixedIssues, linked); err != nil {
+			return err
+		}
+	} else {
+		// Past-week REST results describe today's ownership. Preserve owners
+		// observed by a current snapshot, even if this week's GraphQL later fails.
+		for i := range newIssues {
+			newIssues[i].Assignees, newIssues[i].PRAuthor = nil, nil
+		}
+		for i := range fixedIssues {
+			fixedIssues[i].Assignees, fixedIssues[i].PRAuthor = nil, nil
+		}
 	}
 
 	events := make([]WeekEvent, 0, len(newIssues)+len(fixedIssues))
@@ -280,6 +296,7 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 			stats.OpenCount = intPtr(len(openIssues))
 			stats.SeverityRecorded = true
 			stats.LinkedPRRecorded = true
+			stats.OwnershipRecorded = true
 		} else if existing, ok, err := tx.GetWeekStats(ctx, repo.id, week.Key); err != nil {
 			return err
 		} else if ok {
@@ -287,6 +304,7 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 			stats.OpenCount = existing.OpenCount
 			stats.SeverityRecorded = existing.SeverityRecorded
 			stats.LinkedPRRecorded = existing.LinkedPRRecorded
+			stats.OwnershipRecorded = existing.OwnershipRecorded
 		}
 		return tx.PutWeekStats(ctx, repo.id, stats)
 	}); err != nil {
@@ -302,6 +320,68 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 		fields = append(fields, zap.Int("open_count", len(openIssues)))
 	}
 	logger.Info("scanned week", fields...)
+	return nil
+}
+
+// enrichCurrentOwnership resolves current REST assignees and linked PR author
+// fallbacks before any current-week issue or snapshot rows are written.
+func enrichCurrentOwnership(ctx context.Context, client SearchClient, repo string, openIssues, newIssues, fixedIssues []Issue, linked map[int]struct{}) error {
+	canonical := make(map[int]*Issue, len(openIssues)+len(newIssues)+len(fixedIssues))
+	open := make(map[int]struct{}, len(openIssues))
+	for i := range openIssues {
+		if openIssues[i].Assignees == nil {
+			return fmt.Errorf("issue %d has unknown assignees", openIssues[i].Number)
+		}
+		open[openIssues[i].Number] = struct{}{}
+	}
+	for i := range newIssues {
+		if newIssues[i].Assignees == nil {
+			// The fresh open result supersedes an event copy of the same issue.
+			if _, isOpen := open[newIssues[i].Number]; !isOpen {
+				return fmt.Errorf("issue %d has unknown assignees", newIssues[i].Number)
+			}
+		}
+		canonical[newIssues[i].Number] = &newIssues[i]
+	}
+	for i := range fixedIssues {
+		if fixedIssues[i].Assignees == nil {
+			// The fresh open result supersedes an event copy of the same issue.
+			if _, isOpen := open[fixedIssues[i].Number]; !isOpen {
+				return fmt.Errorf("issue %d has unknown assignees", fixedIssues[i].Number)
+			}
+		}
+		canonical[fixedIssues[i].Number] = &fixedIssues[i]
+	}
+	for i := range openIssues {
+		// The open search is freshest and is upserted after event copies.
+		canonical[openIssues[i].Number] = &openIssues[i]
+	}
+	var numbers []int
+	for number, issue := range canonical {
+		issue.PRAuthor = []GitHubUser{}
+		if len(issue.Assignees) != 0 {
+			continue
+		}
+		if _, isOpen := open[number]; isOpen {
+			if _, isLinked := linked[number]; !isLinked {
+				continue
+			}
+		}
+		numbers = append(numbers, number)
+	}
+	sort.Ints(numbers)
+	if len(numbers) == 0 {
+		return nil
+	}
+	authors, err := client.LinkedPRAuthor(ctx, repo, numbers)
+	if err != nil {
+		return err
+	}
+	for _, number := range numbers {
+		if users := authors[number]; users != nil {
+			canonical[number].PRAuthor = users
+		}
+	}
 	return nil
 }
 
