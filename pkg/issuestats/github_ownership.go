@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -119,16 +118,22 @@ func (c *GitHubClient) LinkedPRAuthor(ctx context.Context, repo string, numbers 
 
 func closingQuery(owner, name string, numbers []int, cursors map[int]string) string {
 	var query strings.Builder
-	fmt.Fprintf(&query, "query { repository(owner: %s, name: %s) {", strconv.Quote(owner), strconv.Quote(name))
+	fmt.Fprintf(&query, "query { repository(owner: %s, name: %s) {", graphqlString(owner), graphqlString(name))
 	for i, number := range numbers {
 		fmt.Fprintf(&query, " i%d: issue(number: %d) { closedByPullRequestsReferences(first: 100, includeClosedPrs: true, excludeUserLinked: true", i, number)
 		if cursor := cursors[number]; cursor != "" {
-			fmt.Fprintf(&query, ", after: %s", strconv.Quote(cursor))
+			fmt.Fprintf(&query, ", after: %s", graphqlString(cursor))
 		}
 		query.WriteString(") { pageInfo { hasNextPage endCursor } nodes { number author { login avatarUrl } } } }")
 	}
 	query.WriteString(" } }")
 	return query.String()
+}
+
+func graphqlString(value string) string {
+	// JSON string escapes are also valid GraphQL escapes; Go quotes can emit unsupported \x escapes.
+	quoted, _ := json.Marshal(value) // Marshaling a string cannot fail.
+	return string(quoted)
 }
 
 func (c *GitHubClient) fetchClosingPRs(ctx context.Context, query string) (closingResponse, error) {

@@ -126,6 +126,18 @@ func TestLinkedPRAuthor(t *testing.T) {
 	})
 }
 
+func TestClosingQueryQuotesJSONStrings(t *testing.T) {
+	query := closingQuery("a\x01b", "r\x02s", []int{7}, map[int]string{7: "c\x03d"})
+	for _, part := range []string{
+		`repository(owner: "a\u0001b", name: "r\u0002s")`,
+		`after: "c\u0003d"`,
+	} {
+		if !strings.Contains(query, part) {
+			t.Errorf("query missing JSON-quoted %q: %s", part, query)
+		}
+	}
+}
+
 func readGraphQLQuery(t *testing.T, r *http.Request) string {
 	t.Helper()
 	if r.Method != http.MethodPost || r.URL.Path != "/graphql" || r.Header.Get("Authorization") != "Bearer test-token" || r.Header.Get("Content-Type") != "application/json" {
