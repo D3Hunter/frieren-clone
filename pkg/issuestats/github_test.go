@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +18,29 @@ import (
 
 func TestGitHub(t *testing.T) {
 	t.Parallel()
+	t.Run("decodes assignees and records known empty", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			one := issueJSON(1, "assigned", nil)
+			one["assignees"] = []map[string]string{
+				{"login": "alice", "avatar_url": "https://avatars.githubusercontent.com/u/1"},
+				{"login": "bob", "avatar_url": "https://avatars.githubusercontent.com/u/2"},
+			}
+			two := issueJSON(2, "unassigned", nil)
+			two["assignees"] = []any{}
+			writeJSON(w, map[string]any{"total_count": 2, "items": []any{one, two}})
+		}))
+		defer server.Close()
+		client := testGitHubClient(t, server.URL, time.Now())
+		issues, err := client.SearchIssues(context.Background(), "repo:acme/widgets is:issue")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []GitHubUser{{Login: "alice", AvatarURL: "https://avatars.githubusercontent.com/u/1"}, {Login: "bob", AvatarURL: "https://avatars.githubusercontent.com/u/2"}}
+		if len(issues) != 2 || !reflect.DeepEqual(issues[0].Assignees, want) || issues[1].Assignees == nil || len(issues[1].Assignees) != 0 {
+			t.Fatalf("assignees = %+v", issues)
+		}
+	})
 
 	t.Run("pages and drops pull requests", func(t *testing.T) {
 		t.Parallel()

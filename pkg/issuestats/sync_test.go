@@ -246,6 +246,14 @@ func (f *fakeSearch) SearchIssues(_ context.Context, query string) ([]Issue, err
 	return f.fn(query)
 }
 
+func (f *fakeSearch) LinkedPRAuthor(_ context.Context, _ string, numbers []int) (map[int][]GitHubUser, error) {
+	authors := make(map[int][]GitHubUser, len(numbers))
+	for _, number := range numbers {
+		authors[number] = []GitHubUser{}
+	}
+	return authors, nil
+}
+
 var errSearch = errString("search failed")
 
 type errString string

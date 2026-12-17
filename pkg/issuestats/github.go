@@ -15,7 +15,14 @@ import (
 	"go.uber.org/zap"
 )
 
-// Issue is one GitHub issue stored for stats.
+// GitHubUser identifies a GitHub account shown as an issue owner.
+type GitHubUser struct {
+	Login     string
+	AvatarURL string
+}
+
+// Issue is one GitHub issue stored for stats. Nil owner slices mean ownership
+// has not been looked up; non-nil empty slices mean no owner was found.
 type Issue struct {
 	Number    int
 	Title     string
@@ -24,12 +31,16 @@ type Issue struct {
 	CreatedAt time.Time
 	ClosedAt  *time.Time
 	Labels    []string
+	Assignees []GitHubUser
+	PRAuthor  []GitHubUser
 }
 
-// SearchClient returns every issue matching one GitHub issue-search query.
+// SearchClient retrieves issues and authors of PRs linked by closing references.
 type SearchClient interface {
 	// SearchIssues fetches every issue for query. A partial page is not returned.
 	SearchIssues(ctx context.Context, query string) ([]Issue, error)
+	// LinkedPRAuthor returns distinct authors of closing-reference PRs for each issue number, including known-empty results.
+	LinkedPRAuthor(ctx context.Context, repo string, numbers []int) (map[int][]GitHubUser, error)
 }
 
 // GitHubClient calls the GitHub issue search API.
@@ -70,14 +81,18 @@ type searchResponse struct {
 }
 
 type searchItem struct {
-	Number      int        `json:"number"`
-	Title       string     `json:"title"`
-	HTMLURL     string     `json:"html_url"`
-	State       string     `json:"state"`
-	CreatedAt   time.Time  `json:"created_at"`
-	ClosedAt    *time.Time `json:"closed_at"`
-	Labels      []labelRef `json:"labels"`
-	PullRequest *struct{}  `json:"pull_request"`
+	Number    int        `json:"number"`
+	Title     string     `json:"title"`
+	HTMLURL   string     `json:"html_url"`
+	State     string     `json:"state"`
+	CreatedAt time.Time  `json:"created_at"`
+	ClosedAt  *time.Time `json:"closed_at"`
+	Labels    []labelRef `json:"labels"`
+	Assignees []struct {
+		Login     string `json:"login"`
+		AvatarURL string `json:"avatar_url"`
+	} `json:"assignees"`
+	PullRequest *struct{} `json:"pull_request"`
 }
 
 type labelRef struct {
@@ -291,6 +306,10 @@ func itemsToIssues(items []searchItem) []Issue {
 			State:     item.State,
 			CreatedAt: item.CreatedAt,
 			ClosedAt:  item.ClosedAt,
+			Assignees: make([]GitHubUser, 0, len(item.Assignees)),
+		}
+		for _, assignee := range item.Assignees {
+			issue.Assignees = append(issue.Assignees, GitHubUser{Login: assignee.Login, AvatarURL: assignee.AvatarURL})
 		}
 		for _, label := range item.Labels {
 			issue.Labels = append(issue.Labels, label.Name)
