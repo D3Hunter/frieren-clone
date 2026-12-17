@@ -236,12 +236,12 @@ test('drawer places all assignees below severity and ahead of PR authors', () =>
   const owner = title.children[2];
   const people = owner.children.filter((person) => person.children);
   assert.match(owner.textContent, /Assigned/);
-  assert.deepEqual(people.map((person) => person.children.at(-1).textContent), ['@alice', '@bob']);
+  assert.deepEqual(people.map((person) => person.children[0].children[1].textContent), ['@alice', '@bob']);
   assert.equal(combinedTextContent(owner), 'Assigned: @alice, @bob');
-  assert.equal(people[0].children[0].src, 'https://avatars.githubusercontent.com/u/1');
-  assert.equal(people[0].children[0].alt, 'alice avatar');
-  assert.equal(people[0].children[1].href, 'https://github.com/alice');
-  assert.equal(people[1].children[0].alt, 'bob avatar');
+  assert.equal(people[0].children[0].href, 'https://github.com/alice');
+  assert.equal(people[0].children[0].children[0].src, 'https://avatars.githubusercontent.com/u/1');
+  assert.equal(people[0].children[0].children[0].alt, 'alice avatar');
+  assert.equal(people[1].children[0].children[0].alt, 'bob avatar');
   assert.equal(rows[0].children.length, 2);
 });
 
@@ -254,7 +254,7 @@ test('drawer shows PR author fallback, unassigned, and unknown assignment distin
   ]);
   assert.match(rows[0].children[1].children[2].textContent, /PR author.*via linked PR/);
   assert.equal(combinedTextContent(rows[0].children[1].children[2]), 'PR author via linked PR: @reviewer');
-  assert.equal(rows[0].children[1].children[2].children[0].children.at(-1).textContent, '@reviewer');
+  assert.equal(rows[0].children[1].children[2].children[0].children[0].children[1].textContent, '@reviewer');
   assert.equal(rows[1].children[1].children[2].textContent, 'Unassigned');
   assert.equal(rows[2].children[1].children[2].textContent, 'Assignment not synced');
   assert.equal(rows[3].children[1].children[2].textContent, 'Assignment not synced');
@@ -276,11 +276,22 @@ test('owner names stay text and unsafe profile/avatar URLs are discarded', () =>
   const line = rows[0].children[1].children[2];
   const people = line.children.filter((node) => node.children);
   assert.equal(combinedTextContent(line), 'Assigned: @bad/name<script>, @safe-name');
-  assert.equal(people[0].children.at(-1).id, 'span');
-  assert.equal(people[0].children.at(-1).textContent, '@bad/name<script>');
-  assert.equal(people[0].children[0].className, 'owner-avatar-fallback');
-  assert.equal(people[1].children.at(-1).href, 'https://github.com/safe-name');
-  assert.equal(people[1].children[0].className, 'owner-avatar-fallback');
+  assert.equal(people[0].children[0].id, 'span');
+  assert.equal(people[0].children[0].children[1].textContent, '@bad/name<script>');
+  assert.equal(people[0].children[0].children[0].className, 'owner-avatar-fallback');
+  assert.equal(people[1].children[0].href, 'https://github.com/safe-name');
+  assert.equal(people[1].children[0].children[0].className, 'owner-avatar-fallback');
+});
+
+test('a failed GitHub avatar falls back to initials inside the profile link', () => {
+  const page = pageHarness();
+  const person = page.context.ownerPerson({ login: 'alice', avatar_url: 'https://avatars.githubusercontent.com/u/1' });
+  const link = person.children[0];
+  link.children[0].listeners.get('error')();
+  assert.equal(link.href, 'https://github.com/alice');
+  assert.equal(link.children[0].className, 'owner-avatar-fallback');
+  assert.equal(link.children[0].dataset.initial, 'A');
+  assert.equal(link.children[1].textContent, '@alice');
 });
 
 test('ownership panel shows filtered counts and at most five top owners', () => {
@@ -292,7 +303,7 @@ test('ownership panel shows filtered counts and at most five top owners', () => 
   } });
   assert.deepEqual(page.element('ownership-counts').children.map((node) => node.children[0].textContent), ['4', '2', '1']);
   assert.equal(page.element('ownership-owners').children.length, 5);
-  assert.equal(page.element('ownership-owners').children[0].children[0].children.at(-1).textContent, '@owner0');
+  assert.equal(page.element('ownership-owners').children[0].children[0].children[0].children[1].textContent, '@owner0');
   assert.equal(page.element('ownership-owners').children[0].children[1].textContent, '6');
   assert.match(page.element('ownership-note').textContent, /overlap/i);
   assert.match(html, /<\/div>\s*<section[^>]*id="ownership-panel"[\s\S]*?<h2>Components<\/h2>/);

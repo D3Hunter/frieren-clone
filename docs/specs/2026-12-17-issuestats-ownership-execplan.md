@@ -20,7 +20,7 @@ After this change, a person can see who owns each issue in the drawer and where 
 - [x] (2026-12-17 16:01 CST) Milestone 1: REST assignees and bounded GraphQL linked-PR-author lookup implemented, tested, and reviewed through commit `9152d74`.
 - [x] (2026-12-17 16:15 CST) Milestone 2: Store migration and init/sync ownership refresh implemented, tested, and reviewed through commits `dfad40d` and `5da3e02`.
 - [x] (2026-12-17 16:32 CST) Milestone 3: Filtered summary and ranked owners, dedicated panel, and drawer ownership lines implemented and reviewed through `6aa992b`, `fe3f8a6`, and `908a021`.
-- [ ] Milestone 4: Run full verification and inspect desktop/mobile UI against a temporary database.
+- [x] (2026-12-17 16:39 CST) Milestone 4: Full uncached Go and Node suites passed; a temporary SQLite fixture and browser inspection verified the panel, filtered counts, populated drawer, and 390px layout.
 
 ## Surprises & Discoveries
 
@@ -29,6 +29,10 @@ After this change, a person can see who owns each issue in the drawer and where 
 - The initial GraphQL implementation used valid JSON quoting after a regression test exposed Go-only `\x` escapes. Its first quality review found that REST retries rate limits and transient server errors, while GraphQL initially did not; retries are needed before wiring GraphQL into scheduled sync.
 
 ## Decision Log
+
+- Decision: Place each avatar and GitHub ID in one profile link, with an initials fallback when an avatar fails to load.
+  Rationale: The final UI review found that the avatar itself was not clickable and a missing image could break the owner row.
+  Date/Author: 2026-12-17, Codex.
 
 - Decision: Use a dedicated owner panel after trends/severity and before Components, and ownership lines below issue titles.
   Rationale: The user selected dashboard B and drawer A on 2026-12-17.
@@ -45,7 +49,7 @@ After this change, a person can see who owns each issue in the drawer and where 
 
 ## Outcomes & Retrospective
 
-Milestone 1 delivers GitHub identity retrieval with an explicit unknown-versus-empty assignee distinction and bounded GraphQL retries. Milestone 2 adds nullable owner arrays, a completion marker, and current-week refresh while preserving owners during historical scans. Milestone 3 adds filtered coverage, top-five owner ranking, the dedicated panel, and per-issue owner lines. End-to-end verification remains.
+Milestone 1 delivers GitHub identity retrieval with an explicit unknown-versus-empty assignee distinction and bounded GraphQL retries. Milestone 2 adds nullable owner arrays, a completion marker, and current-week refresh while preserving owners during historical scans. Milestone 3 adds filtered coverage, top-five owner ranking, the dedicated panel, and per-issue owner lines. Final verification passed with `go test ./... -count=1` across all packages, 53 Node web tests, and `git diff --check`. A browser against a temporary copy of the local database showed the owner panel between severity and Components, filtered counts, issue assignee and linked-PR fallback rows with avatars and profile links, and no horizontal overflow at 390px.
 
 ## Context and Orientation
 
@@ -165,8 +169,8 @@ Schema additions use `ensureColumn`, so opening an existing database repeatedly 
 
 ## Artifacts and Notes
 
-The first failing tests provide proof that each new behavior was absent. The focused passing tests and final full suite provide proof after implementation. Record any changed API semantics or migration discovery in `Surprises & Discoveries` and revise this plan before proceeding.
+Focused tests were run after each milestone. The final uncached Go suite, 53 Node tests, and diff check passed. A disposable SQLite copy served on localhost supplied browser evidence for desktop and 390px layouts; the real database was not modified. The static integration review found no critical or important defect, and its two minor avatar findings were fixed and tested.
 
 ## Revision note
 
-Created 2026-12-17 to implement the user-approved ownership design. Revised 2026-12-17 after plan review to prevent historical scans from changing saved owners and to give exact disposable visual-fixture commands. Revised again 2026-12-17 to copy the latest snapshot into the actual current week when the saved data is older and assert the resulting ownership response. Revised again 2026-12-17 after Milestone 1 quality review to require REST-equivalent GraphQL retries, stable JSON user fields, and unknown handling for omitted assignees. Revised again 2026-12-17 to fail current-week enrichment before its transaction if REST omitted the assignee field, covering both open and New/Fixed-only issues. Updated progress 2026-12-17 after reviewed GitHub, store/sync, and summary/web milestones. Update this note with a dated reason whenever the plan changes.
+Created 2026-12-17 to implement the user-approved ownership design. Revised 2026-12-17 after plan review to prevent historical scans from changing saved owners and to give exact disposable visual-fixture commands. Revised again 2026-12-17 to copy the latest snapshot into the actual current week when the saved data is older and assert the resulting ownership response. Revised again 2026-12-17 after Milestone 1 quality review to require REST-equivalent GraphQL retries, stable JSON user fields, and unknown handling for omitted assignees. Revised again 2026-12-17 to fail current-week enrichment before its transaction if REST omitted the assignee field, covering both open and New/Fixed-only issues. Updated progress 2026-12-17 after reviewed GitHub, store/sync, and summary/web milestones. Revised 2026-12-17 after final static review and browser verification to record avatar fixes and completed acceptance checks.

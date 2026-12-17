@@ -168,7 +168,8 @@
   .ownership-owners { display: grid; gap: 8px; margin-top: 12px; }
   .ownership-row { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 12px; }
   .owner-person { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; gap: 6px; vertical-align: middle; }
-  .owner-name { min-width: 0; overflow-wrap: anywhere; color: #624582; font-weight: 650; }
+  .owner-name { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; gap: 6px; overflow-wrap: anywhere; color: #624582; font-weight: 650; }
+  .owner-name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
   .owner-person a.owner-name { text-decoration: none; }
   .owner-person a.owner-name:hover { text-decoration: underline; }
   .owner-avatar, .owner-avatar-fallback { flex: none; width: 20px; height: 20px; border-radius: 50%; }
@@ -645,19 +646,14 @@ function issueAnchor(text, url) {
 function ownerPerson(person) {
   const item = document.createElement("span");
   item.className = "owner-person";
-  const trustedAvatar = /^https:\/\/avatars\.githubusercontent\.com(?:\/|$)/i.test(person.avatar_url || "");
-  const avatar = document.createElement(trustedAvatar ? "img" : "span");
-  if (trustedAvatar) {
-    avatar.className = "owner-avatar";
-    avatar.src = person.avatar_url;
-    avatar.alt = person.login + " avatar";
-  } else {
+  function fallbackAvatar() {
+    const avatar = document.createElement("span");
     avatar.className = "owner-avatar-fallback";
     // CSS keeps the visible initial out of the readable owner text.
     avatar.dataset.initial = (person.login || "?").slice(0, 1).toUpperCase();
     avatar.setAttribute("aria-hidden", "true");
+    return avatar;
   }
-  item.appendChild(avatar);
   const validLogin = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(person.login || "");
   const name = document.createElement(validLogin ? "a" : "span");
   name.className = "owner-name";
@@ -666,7 +662,20 @@ function ownerPerson(person) {
     name.target = "_blank";
     name.rel = "noopener";
   }
-  name.textContent = "@" + person.login;
+  const label = document.createElement("span");
+  label.textContent = "@" + person.login;
+  const trustedAvatar = /^https:\/\/avatars\.githubusercontent\.com(?:\/|$)/i.test(person.avatar_url || "");
+  if (trustedAvatar) {
+    const avatar = document.createElement("img");
+    avatar.className = "owner-avatar";
+    avatar.src = person.avatar_url;
+    avatar.alt = person.login + " avatar";
+    // GitHub can remove an avatar after sync; keep the owner readable if loading fails.
+    avatar.addEventListener("error", function () { name.replaceChildren(fallbackAvatar(), label); });
+    name.append(avatar, label);
+  } else {
+    name.append(fallbackAvatar(), label);
+  }
   item.appendChild(name);
   return item;
 }
