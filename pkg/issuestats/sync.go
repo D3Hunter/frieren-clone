@@ -9,8 +9,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// Init stores the issues that are open now and records the calendar settings
-// before any repository row is written.
+// Init stores the current open snapshot and backfills four calendar months of
+// weekly movement. It records the calendar settings before any repo row.
 func Init(ctx context.Context, cfg Config, client SearchClient, store *SQLiteStore, now time.Time, logger *zap.Logger) error {
 	if logger == nil {
 		logger = zap.NewNop()
@@ -31,28 +31,40 @@ func Init(ctx context.Context, cfg Config, client SearchClient, store *SQLiteSto
 	}
 
 	week := WeekContaining(now, cfg.Location, cfg.Weekday)
+	localNow := now.In(cfg.Location)
+	// Include the current calendar month and the three preceding months. The
+	// first weekly bucket can begin in the previous month.
+	monthStart := time.Date(localNow.Year(), localNow.Month(), 1, 0, 0, 0, 0, cfg.Location).AddDate(0, -3, 0)
+	first := WeekContaining(monthStart, cfg.Location, cfg.Weekday)
 	for _, repo := range cfg.Repos {
 		repoLog := logger.With(zap.String("repo", repo.Name))
 		issues, err := client.SearchIssues(ctx, OpenQuery(repo.Name, repo.Query))
 		if err != nil {
 			return err
 		}
+		linked, err := linkedPRNumbers(ctx, client, repo)
+		if err != nil {
+			return err
+		}
+		var repoID int64
+		var alreadyInitialized bool
 		if err := store.Within(ctx, func(tx *Tx) error {
-			repoID, err := tx.UpsertRepo(ctx, repo.Name, repo.Query)
+			var err error
+			repoID, err = tx.UpsertRepo(ctx, repo.Name, repo.Query)
 			if err != nil {
 				return err
 			}
 			if err := tx.UpsertIssues(ctx, repoID, issues); err != nil {
 				return err
 			}
-			if err := tx.ReplaceSnapshotWithSeverity(ctx, repoID, week.Key, issues, repo.SeverityLabels); err != nil {
+			if err := tx.ReplaceSnapshotWithLinkedPR(ctx, repoID, week.Key, issues, repo.SeverityLabels, linked); err != nil {
 				return err
 			}
 			existing, ok, err := tx.GetWeekStats(ctx, repoID, week.Key)
 			if err != nil {
 				return err
 			}
-			stats := WeekStats{WeekStart: week.Key, OpenCount: intPtr(len(issues)), SeverityRecorded: true}
+			stats := WeekStats{WeekStart: week.Key, OpenCount: intPtr(len(issues)), SeverityRecorded: true, LinkedPRRecorded: true}
 			if ok {
 				stats.NewCount = existing.NewCount
 				stats.FixedCount = existing.FixedCount
@@ -61,19 +73,43 @@ func Init(ctx context.Context, cfg Config, client SearchClient, store *SQLiteSto
 			if err := tx.PutWeekStats(ctx, repoID, stats); err != nil {
 				return err
 			}
-			if _, initialized, err := tx.InitializedAt(ctx, repoID); err != nil || initialized {
+			if _, initialized, err := tx.InitializedAt(ctx, repoID); err != nil {
 				return err
+			} else if initialized {
+				alreadyInitialized = true
+				return nil
 			}
 			return tx.MarkInitialized(ctx, repoID, now)
 		}); err != nil {
 			return err
+		}
+		// Reuse sync's timestamp filtering so a closed issue is counted in its
+		// actual close week, including issues created before this history window.
+		ready := readyRepo{cfg: repo, id: repoID, initializedAt: now}
+		for _, historyWeek := range WeeksFrom(first, week) {
+			if historyWeek.Key == week.Key && alreadyInitialized {
+				var scanned bool
+				if err := store.Within(ctx, func(tx *Tx) error {
+					var err error
+					scanned, err = tx.WeekScanned(ctx, repoID, week.Key)
+					return err
+				}); err != nil {
+					return err
+				}
+				if scanned {
+					continue
+				}
+			}
+			if err := syncWeek(ctx, store, client, ready, historyWeek, historyWeek.Key == week.Key, false, now, repoLog); err != nil {
+				return err
+			}
 		}
 		repoLog.Info("initialized repo", zap.Int("open_count", len(issues)))
 	}
 	return nil
 }
 
-// Sync records issues created and closed for each week from init through now.
+// Sync records issues created and closed from the earliest saved week through now.
 func Sync(ctx context.Context, cfg Config, client SearchClient, store *SQLiteStore, now time.Time, rebuild bool, logger *zap.Logger) error {
 	if logger == nil {
 		logger = zap.NewNop()
@@ -89,6 +125,13 @@ func Sync(ctx context.Context, cfg Config, client SearchClient, store *SQLiteSto
 	for _, repo := range ready {
 		repoLog := logger.With(zap.String("repo", repo.cfg.Name))
 		first := WeekContaining(repo.initializedAt, cfg.Location, cfg.Weekday)
+		if repo.firstStatsWeek != "" && repo.firstStatsWeek < first.Key {
+			start, err := time.ParseInLocation("2006-01-02", repo.firstStatsWeek, cfg.Location)
+			if err != nil {
+				return fmt.Errorf("parse first stats week %q: %w", repo.firstStatsWeek, err)
+			}
+			first = WeekContaining(start, cfg.Location, cfg.Weekday)
+		}
 		for _, week := range WeeksFrom(first, current) {
 			if err := syncWeek(ctx, store, client, repo, week, week.Key == current.Key, rebuild, now, repoLog); err != nil {
 				return err
@@ -99,9 +142,10 @@ func Sync(ctx context.Context, cfg Config, client SearchClient, store *SQLiteSto
 }
 
 type readyRepo struct {
-	cfg           RepoConfig
-	id            int64
-	initializedAt time.Time
+	cfg            RepoConfig
+	id             int64
+	initializedAt  time.Time
+	firstStatsWeek string
 }
 
 func initializedRepos(ctx context.Context, cfg Config, store *SQLiteStore) ([]readyRepo, error) {
@@ -125,7 +169,11 @@ func initializedRepos(ctx context.Context, cfg Config, store *SQLiteStore) ([]re
 				missing = append(missing, repo.Name)
 				continue
 			}
-			ready = append(ready, readyRepo{cfg: repo, id: id, initializedAt: initializedAt})
+			firstStatsWeek, err := tx.FirstStatsWeek(ctx, id)
+			if err != nil {
+				return err
+			}
+			ready = append(ready, readyRepo{cfg: repo, id: id, initializedAt: initializedAt, firstStatsWeek: firstStatsWeek})
 		}
 		return nil
 	})
@@ -172,8 +220,13 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 		return *issue.ClosedAt, true
 	})
 	var openIssues []Issue
+	var linked map[int]struct{}
 	if current {
 		openIssues, err = client.SearchIssues(ctx, OpenQuery(repo.cfg.Name, repo.cfg.Query))
+		if err != nil {
+			return err
+		}
+		linked, err = linkedPRNumbers(ctx, client, repo.cfg)
 		if err != nil {
 			return err
 		}
@@ -181,10 +234,10 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 
 	events := make([]WeekEvent, 0, len(newIssues)+len(fixedIssues))
 	for _, issue := range newIssues {
-		events = append(events, WeekEvent{Number: issue.Number, Kind: "new"})
+		events = append(events, WeekEvent{Number: issue.Number, Kind: "new", Labels: append([]string{}, issue.Labels...)})
 	}
 	for _, issue := range fixedIssues {
-		events = append(events, WeekEvent{Number: issue.Number, Kind: "fixed"})
+		events = append(events, WeekEvent{Number: issue.Number, Kind: "fixed", Labels: append([]string{}, issue.Labels...)})
 	}
 	if err := store.Within(ctx, func(tx *Tx) error {
 		if _, err := tx.UpsertRepo(ctx, repo.cfg.Name, repo.cfg.Query); err != nil {
@@ -193,6 +246,27 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 		if err := tx.UpsertIssues(ctx, repo.id, append(append(newIssues, fixedIssues...), openIssues...)); err != nil {
 			return err
 		}
+		if !current {
+			prior, err := tx.WeekEvents(ctx, repo.id, week.Key)
+			if err != nil {
+				return err
+			}
+			type eventKey struct {
+				number int
+				kind   string
+			}
+			byKey := make(map[eventKey][]string, len(prior))
+			for _, event := range prior {
+				byKey[eventKey{event.Number, event.Kind}] = event.Labels
+			}
+			for i := range events {
+				// GitHub returns today's labels when a past week is rebuilt. Keep
+				// the first observed labels for events already in that week.
+				if saved := byKey[eventKey{events[i].Number, events[i].Kind}]; saved != nil {
+					events[i].Labels = saved
+				}
+			}
+		}
 		if err := tx.ReplaceWeekEvents(ctx, repo.id, week.Key, events); err != nil {
 			return err
 		}
@@ -200,17 +274,19 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 		if current {
 			// The open snapshot is replaced only for the week that is still in
 			// progress. A past week's open set was not observed at the time.
-			if err := tx.ReplaceSnapshotWithSeverity(ctx, repo.id, week.Key, openIssues, repo.cfg.SeverityLabels); err != nil {
+			if err := tx.ReplaceSnapshotWithLinkedPR(ctx, repo.id, week.Key, openIssues, repo.cfg.SeverityLabels, linked); err != nil {
 				return err
 			}
 			stats.OpenCount = intPtr(len(openIssues))
 			stats.SeverityRecorded = true
+			stats.LinkedPRRecorded = true
 		} else if existing, ok, err := tx.GetWeekStats(ctx, repo.id, week.Key); err != nil {
 			return err
 		} else if ok {
 			// Rebuilding past events must not erase the marker for a snapshot observed earlier.
 			stats.OpenCount = existing.OpenCount
 			stats.SeverityRecorded = existing.SeverityRecorded
+			stats.LinkedPRRecorded = existing.LinkedPRRecorded
 		}
 		return tx.PutWeekStats(ctx, repo.id, stats)
 	}); err != nil {
@@ -227,6 +303,18 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 	}
 	logger.Info("scanned week", fields...)
 	return nil
+}
+
+func linkedPRNumbers(ctx context.Context, client SearchClient, repo RepoConfig) (map[int]struct{}, error) {
+	issues, err := client.SearchIssues(ctx, LinkedPRQuery(repo.Name, repo.Query))
+	if err != nil {
+		return nil, err
+	}
+	linked := make(map[int]struct{}, len(issues))
+	for _, issue := range issues {
+		linked[issue.Number] = struct{}{}
+	}
+	return linked, nil
 }
 
 func rejectCalendarChange(ctx context.Context, cfg Config, store *SQLiteStore) error {

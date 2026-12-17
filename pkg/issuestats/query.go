@@ -11,6 +11,11 @@ func OpenQuery(repo, userQuery string) string {
 	return fmt.Sprintf("repo:%s is:issue is:open %s", repo, strings.TrimSpace(userQuery))
 }
 
+// LinkedPRQuery finds open issues linked to a pull request by a closing reference.
+func LinkedPRQuery(repo, userQuery string) string {
+	return OpenQuery(repo, userQuery) + " linked:pr"
+}
+
 // CreatedQuery builds the candidate search for issues created around week.
 // The date window is padded by 24 hours. Callers keep an issue only when its
 // own created_at falls inside the week.

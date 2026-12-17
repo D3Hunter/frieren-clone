@@ -17,7 +17,7 @@ func TestInit(t *testing.T) {
 	store := openTestStore(t)
 	client := &fakeSearch{fn: func(query string) ([]Issue, error) {
 		if strings.Contains(query, "created:") || strings.Contains(query, "closed:") {
-			t.Errorf("init searched %s", query)
+			return nil, nil
 		}
 		return []Issue{openIssue(4, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), []string{"sql"})}, nil
 	}}
@@ -25,7 +25,8 @@ func TestInit(t *testing.T) {
 	if err := Init(ctx, cfg, client, store, now, zap.NewNop()); err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	if len(client.queries) != 1 || !strings.Contains(client.queries[0], "is:open") {
+	if !strings.Contains(client.queries[0], "is:open") || !strings.Contains(client.queries[1], "linked:pr") ||
+		!containsQuery(client.queries, "created:2026-08-26..2026-09-04") || !containsQuery(client.queries, "closed:2026-08-26..2026-09-04") {
 		t.Fatalf("queries = %v", client.queries)
 	}
 	repoID, ok := findRepo(t, store, "owner/name")

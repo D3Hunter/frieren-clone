@@ -18,18 +18,19 @@ At a glance, a reviewer should be able to tell that 47 new issues and 14 fixed i
 
 - [x] (2026-12-17 12:15 Asia/Shanghai) Approved the visual direction using the static mockup and recorded the design.
 - [x] (2026-12-17 12:15 Asia/Shanghai) Confirmed baseline `node --test pkg/issuestats/web/index.test.cjs` passes 20 tests and focused Go packages pass.
-- [ ] Write failing tests for headline net flow, week comparisons, recent/full chart states, and two-week pressure.
-- [ ] Implement the headline and movement views, then make the focused Node tests pass.
-- [ ] Write failing tests for current severity mix/fallback, history toggle, component insight, and detail controls.
-- [ ] Implement severity and component views, responsive table/drawer CSS, and make the focused Node tests pass.
-- [ ] Inspect the page with a copy of the initialized local database at desktop and 390px widths; exercise filters, chart controls, and issue drawer.
-- [ ] Run full verification, review the diff, and record outcomes.
+- [x] (2026-12-17 12:31 Asia/Shanghai) Wrote failing tests for headline net flow, week comparisons, recent/full chart states, and two-week pressure.
+- [x] (2026-12-17 12:31 Asia/Shanghai) Implemented and reviewed headline and movement views; Node 27/27, focused Go tests, and whitespace check passed. Quality review fixes removed duplicate tab stops and clarified quiet-week copy.
+- [x] (2026-12-17 12:42 Asia/Shanghai) Wrote failing tests and implemented current severity mix, history, primary-component insight, responsive component rows, and overlay drawer; focused Node 37/37 and Go tests passed before final quality corrections.
+- [x] (2026-12-17 12:42 Asia/Shanghai) Inspected initialized data on desktop and at 390px: headline 842 open, 47 new, 14 fixed, +33 net; filter counts changed, chart controls showed latest weeks, all mobile metrics were visible without document overflow, and the drawer did not resize charts.
+- [x] (2026-12-17 12:49 Asia/Shanghai) Resolved review findings for mismatched severity sources, accessible component breakdown, and modal keyboard behavior, including focus recovery when data closes the drawer. Quality and spec re-reviews approved the result.
+- [x] (2026-12-17 12:50 Asia/Shanghai) Ran 41/41 Node tests, `go test ./...`, `make build-issuestats`, and `git diff --check`; all passed. Verified real-browser modal focus cycling and Escape restoration. Integrated read-only review found no material defects; stopped the review server and removed its isolated database/config.
 
 ## Surprises & Discoveries
 
 - The working tree already has changes in the issue stats UI, tests, summary, and persistence. Do not reset, stage, or commit those user changes as part of this dashboard work.
 - `severity_open` supplies all named severity counts for the selected repositories, but `existing_open` is filtered and an old current-week snapshot can lack `without_severity`. The mix must omit its proportional bar and all-severity total when the complete current snapshot is unavailable.
 - Before editing the already-modified UI and test files, save their file-scoped `git diff` under `/tmp/issuestats-backlog-preedit.patch` and confirm it is nonempty. This gives a precise baseline for distinguishing this work from the user's edits during final review.
+- Live named severity counts can drift from a saved current-week row after label edits. A complete proportional mix is trustworthy only when the row's named counts equal the live named counts.
 
 ## Decision Log
 
@@ -39,7 +40,11 @@ At a glance, a reviewer should be able to tell that 47 new issues and 14 fixed i
 
 ## Outcomes & Retrospective
 
-Pending implementation and verification.
+The first screen now leads with the open backlog and signed weekly net flow, then shows paired recent new/fixed bars, a two-week pressure summary, current severity composition, and primary-component insight. Older movement/component and severity history remain available through disclosure controls. Component counts stay visible as labeled tiles on phones, and the issue list overlays the charts as a modal drawer.
+
+The browser check on the initialized backup showed 842 open, 47 new, 14 fixed, and +33 net flow for the current week; the two-week summary showed 90 new and 33 fixed. Full history and Component mix scrolled to the latest week. At 390px, all four component metrics were visible and document width matched the viewport. The modal keyboard check confirmed background inertness, a Tab loop within the drawer, and Escape returning focus to the component button. Node tests cover fallback when live and saved severity counts differ and focus recovery when data closes the drawer. The isolated review database and config were deleted after the server stopped.
+
+Verification: `node --test pkg/issuestats/web/index.test.cjs` (41 passed), `go test ./...` (all packages passed), `make build-issuestats` (passed), and `git diff --check` (clean). Integrated read-only review found no material defects. Existing working-tree edits were preserved; the final diff against HEAD includes work that was already present in `index.html` and its tests before this dashboard change.
 
 ## Context and Orientation
 
@@ -61,11 +66,11 @@ The first milestone replaces the visually even three-card row with a prominent o
 
 The second milestone makes current composition and component pressure readable before the historical detail, and removes the phone/table and drawer compression problems.
 
-1. Write failing Node tests for the current severity mix: named values plus no-severity sum to a complete current-week total, selection highlights one row without changing all-repo composition, and a present current `SeverityWeek` with `open_by_severity: null` and `without_severity: null` suppresses the proportional bar and total with a clear note. Require matching `week_start` and both non-null fields for the complete state. Test a History button's `aria-expanded` and chart visibility, including estimated history. Test top-two primary new component insight (and zero/one-group cases). Keep the component table's existing count and issue-opening tests, and assert the row labels needed by the mobile view.
+1. Write failing Node tests for the current severity mix: named values plus no-severity sum to a complete current-week total only when named live and saved counts match; selection highlights one row without changing all-repo composition; a present current `SeverityWeek` with `open_by_severity: null` and `without_severity: null`, or one whose named counts differ from `severity_open`, suppresses the proportional bar and total with a clear note. Require matching `week_start` and both non-null fields for the complete state. Test a History button's `aria-expanded` and chart visibility, including estimated history. Test top-two primary new component insight (and zero/one-group cases). Keep the component table's existing count and issue-opening tests, and assert the row labels needed by the mobile view.
 2. Run the new Node tests and confirm expected red failures.
 3. In `index.html`, place current severity segments and labeled current counts at the top of the severity panel. Keep the existing `renderSeverity` chart behind the History control, using its current tooltip and gap/estimate notes. When a severity is selected, label the mix as all severities for selected repos and visibly emphasize the selected count. Derive no-severity and the denominator from the complete current `SeverityWeek`; use the defined incomplete fallback.
-4. Move the current-week top-two primary-component insight into the severity panel. Keep all configured component rows in the table, but remove always-visible severity chips. Retain aggregate severity breakdowns in a tooltip on both row hover and keyboard focus of the component-name button; keep per-issue severity in the drawer. Add `data-label` to numeric table cells and CSS that stacks each row into labeled metric tiles below 720px, without page-wide overflow. Keep unknown linked-PR values as em dashes.
-5. Remove the `body.drawer-open main` width reduction. Add a click-to-close backdrop if needed, preserve Close/Escape/focus restoration, and use an overlay drawer on desktop plus a bottom sheet on phones. Keep issue links safe and long titles readable.
+4. Move the current-week top-two primary-component insight into the severity panel. Keep all configured component rows in the table, but remove always-visible severity chips. Retain aggregate severity breakdowns in a tooltip on both row hover and keyboard focus of the component-name button, and in a screen-reader-accessible description associated with that button; keep per-issue severity in the drawer. Add `data-label` to numeric table cells and CSS that stacks each row into labeled metric tiles below 720px, without page-wide overflow. Keep unknown linked-PR values as em dashes.
+5. Remove the `body.drawer-open main` width reduction. Add a click-to-close backdrop if needed; mark background content inert while the modal dialog is open, contain Tab/Shift+Tab focus in the drawer, and restore focus to the component button on Close, Escape, or backdrop click. Use an overlay drawer on desktop plus a bottom sheet on phones. Keep issue links safe and long titles readable.
 6. Run Node tests and `go test ./pkg/issuestats ./cmd/issuestats`; fix only failures caused by this milestone. Use `git diff --check` to catch whitespace mistakes.
 
 ## Chunk 3: Browser and final verification
@@ -114,4 +119,4 @@ The static design reference lives under ignored `.superpowers/brainstorm/64324-1
 
 The page continues to call `GET /api/summary?repo=...&severity=...`. No new fields or packages are required. Small JavaScript helpers accept the `Summary`, `WeekSummary[]`, or `SeverityWeek[]` values already present. The renderers use `document.createElement`, `document.createElementNS`, `textContent`, and native buttons. Keep accessibility labels and the current safe-link guard in `issueAnchor`.
 
-Plan revision note: Initial plan created after approval of the backlog-focused static mockup on 2026-12-17. It incorporates the spec review's incomplete-current-severity fallback and clarifies that the component insight belongs in the severity panel. A follow-up review clarified that aggregate component severity details must be available on keyboard focus of the component-name button. Plan review then added the real null-current-row test case, corrected the phone metric count, required a pre-edit file-scoped diff snapshot, and specified a WAL-safe online backup procedure.
+Plan revision note: Initial plan created after approval of the backlog-focused static mockup on 2026-12-17. It incorporates the spec review's incomplete-current-severity fallback and clarifies that the component insight belongs in the severity panel. A follow-up review clarified that aggregate component severity details must be available on keyboard focus of the component-name button. Plan review then added the real null-current-row test case, corrected the phone metric count, required a pre-edit file-scoped diff snapshot, and specified a WAL-safe online backup procedure. The 12:31 revision records completed Chunk 1 tests, implementation, and review fixes. The 12:42 revision records quality review requirements for live/saved severity disagreement, accessible component detail text, and modal keyboard behavior.

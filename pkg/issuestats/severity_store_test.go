@@ -41,19 +41,66 @@ INSERT INTO week_stats VALUES (1, '2026-12-11', 2, 1, 1, NULL);`)
 			t.Fatal(err)
 		}
 		snaps := rows.Snapshots["owner/name"]
-		if len(snaps) != 1 || snaps[0].Number != 7 || snaps[0].Severity != nil {
+		if len(snaps) != 1 || snaps[0].Number != 7 || snaps[0].Severity != nil || snaps[0].LinkedPR != nil {
 			t.Fatalf("legacy snapshots = %+v", snaps)
 		}
 		stats := rows.Stats["owner/name"]
-		if len(stats) != 1 || stats[0].SeverityRecorded {
+		if len(stats) != 1 || stats[0].SeverityRecorded || stats[0].LinkedPRRecorded {
 			t.Fatalf("legacy stats = %+v", stats)
 		}
-		if got := loadStats(t, store, 1, "2026-12-11"); got.SeverityRecorded {
+		if got := loadStats(t, store, 1, "2026-12-11"); got.SeverityRecorded || got.LinkedPRRecorded {
 			t.Fatalf("legacy GetWeekStats = %+v", got)
 		}
 		if err := store.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestStoreMigratesAndFreezesLegacyEventLabels(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy-events.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(`
+CREATE TABLE repos (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, query TEXT NOT NULL);
+CREATE TABLE issues (repo_id INTEGER NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL, closed_at TEXT, labels_json TEXT NOT NULL, PRIMARY KEY(repo_id, number));
+CREATE TABLE week_events (repo_id INTEGER NOT NULL, week_start TEXT NOT NULL, number INTEGER NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(repo_id, week_start, number, kind));
+INSERT INTO repos VALUES (1, 'owner/name', 'label:bug');
+INSERT INTO issues VALUES (1, 7, 'old', 'https://example.test/7', 'open', '2026-12-11T00:00:00Z', NULL, '["severity/minor","component/sql"]');
+INSERT INTO week_events VALUES (1, '2026-12-11', 7, 'new');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Within(ctx, func(tx *Tx) error {
+		return tx.UpsertIssues(ctx, 1, []Issue{openIssue(7, time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), []string{"severity/major", "component/storage"})})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	rows, err := store.LoadRows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := rows.Events["owner/name"]
+	if len(events) != 1 || !sameStrings(events[0].Labels, []string{"severity/minor", "component/sql"}) {
+		t.Fatalf("legacy event labels changed: %+v", events)
 	}
 }
 

@@ -16,6 +16,7 @@ function deferred() {
 function pageHarness() {
   const elements = new Map();
   const listeners = new Map();
+  const windowListeners = new Map();
   const document = {
     activeElement: null,
     getElementById(id) {
@@ -47,17 +48,18 @@ function pageHarness() {
     addEventListener(type, callback) { this.listeners.set(type, callback); }
     setAttribute(name, value) { this.attributes[name] = value; }
     focus() { document.activeElement = this; }
+    querySelectorAll() { return this.focusable || []; }
     getBoundingClientRect() { return { left: 0, top: 0, width: 10, height: 10 }; }
   }
   document.body = new Element('body');
   const context = vm.createContext({
     document,
-    window: { innerWidth: 800, innerHeight: 600 },
+    window: { innerWidth: 800, innerHeight: 600, addEventListener(type, callback) { windowListeners.set(type, callback); } },
     URLSearchParams,
     fetch: async () => { throw new Error('fetch not configured'); },
   });
   vm.runInContext(script, context);
-  return { context, document, listeners, element: (id) => document.getElementById(id) };
+  return { context, document, listeners, windowListeners, element: (id) => document.getElementById(id) };
 }
 
 test('body read failures show a recoverable error', async () => {
@@ -147,18 +149,567 @@ test('drawer moves focus in on open and back to its component on close', () => {
   vm.runInContext('currentSummary = mockSummary', page.context);
   page.context.renderTable(summary);
   const button = page.element('components').children[0].children[0].children[1];
-  button.listeners.get('click')();
+  page.element('components').children[0].listeners.get('click')({ target: button });
   assert.equal(page.document.activeElement, page.element('issue-close'));
   assert.equal(page.element('issue-panel').hidden, false);
   page.element('issue-close').listeners.get('click')();
   const restored = page.element('components').children[0].children[0].children[1];
   assert.equal(page.document.activeElement, restored);
-  restored.listeners.get('click')();
+  page.element('components').children[0].listeners.get('click')({ target: restored });
   page.listeners.get('keydown')({ key: 'Escape' });
   assert.equal(page.document.activeElement, page.element('components').children[0].children[0].children[1]);
 });
 
-test('severity legend samples use the plotted line dash patterns', () => {
+test('clicking a component row outside its name opens the issue drawer', () => {
+  const page = pageHarness();
+  const summary = {
+    initialized: true, severity_open: [], issues: [],
+    components: [{ component: 'sig/sql-infra', open: 1, new: 0, fixed: 0,
+      open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} }],
+  };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderTable(summary);
+  const row = page.element('components').children[0];
+  assert.equal(row.children[1].textContent, '1', 'click target is the count cell');
+  row.listeners.get('click')({ target: row.children[1] });
+  assert.equal(page.element('issue-panel').hidden, false);
+  assert.equal(page.element('issue-name').textContent, 'sql-infra');
+  assert.equal(page.document.activeElement, page.element('issue-close'));
+});
+
+test('issue drawer shows each issue severity beneath its title', () => {
+  const page = pageHarness();
+  const summary = {
+    initialized: true, severity_open: [],
+    components: [{ component: 'component/import', open: 2, new: 2, fixed: 0,
+      open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} }],
+    issues: [
+      { number: 74783, title: 'Major import bug', url: 'https://example.test/74783',
+        severity: 'severity/major', components: ['component/import'], new: true },
+      { number: 74713, title: 'Unlabeled import bug', url: 'https://example.test/74713',
+        severity: '', components: ['component/import'], new: true },
+    ],
+  };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.element('issue-set').value = 'new';
+  page.context.renderTable(summary);
+  page.element('components').children[0].listeners.get('click')({});
+  const rows = page.element('issues').children;
+  assert.equal(rows[0].children[1].children[1].textContent, 'major');
+  assert.equal(rows[1].children[1].children[1].textContent, 'No severity');
+  assert.equal(rows[0].children.length, 2, 'severity stays within the title column');
+});
+
+test('components show linked PR counts and legacy unknowns', () => {
+  const page = pageHarness();
+  assert.match(html, /<th class="num">Open<\/th><th class="num">Linked PR<\/th>/);
+  const row = { component: 'sql', open: 2, linked_pr_open: 1, new: 0, fixed: 0,
+    open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} };
+  const summary = { existing_open: 2, severity_open: [], components: [row] };
+  page.context.renderTable(summary);
+  assert.equal(page.element('components').children[0].children[2].textContent, '1');
+  row.linked_pr_open = null;
+  page.context.renderTable(summary);
+  assert.equal(page.element('components').children[0].children[2].textContent, '—');
+  page.context.renderOpenNote(summary);
+  assert.equal(page.element('open-note').hidden, false);
+  assert.match(page.element('open-note').textContent, /linked PR count/);
+});
+
+test('current severity mix includes named and no-severity counts from the matching week', () => {
+  const page = pageHarness();
+  page.context.renderSeverity({ week_start: '2026-12-11', severity: 'all',
+    severity_open: [{ severity: 'minor', open: 3 }, { severity: 'major', open: 2 }],
+    severity_weeks: [{ week_start: '2026-12-11', open_by_severity: { minor: 3, major: 2 }, without_severity: 1 }],
+    weeks: [], components: [] });
+  assert.equal(page.element('severity-total').textContent, '6 open bugs');
+  assert.deepEqual(page.element('severity-cards').children.map((card) => card.children[2].textContent),
+    ['minor', 'major', 'No severity']);
+  assert.deepEqual(page.element('severity-cards').children.map((card) => card.children[1].textContent),
+    ['3', '2', '1']);
+  assert.equal(page.element('severity-mix').children.length, 3);
+  assert.deepEqual(page.element('severity-mix').children.map((segment) => segment.style.width),
+    ['50%', '33.33333333333333%', '16.666666666666664%']);
+});
+
+test('selected severity emphasizes its row while mix still describes all selected repositories', () => {
+  const page = pageHarness();
+  page.context.renderSeverity({ week_start: '2026-12-11', severity: 'major',
+    severity_open: [{ severity: 'minor', open: 3 }, { severity: 'major', open: 2 }],
+    severity_weeks: [{ week_start: '2026-12-11', open_by_severity: { minor: 3, major: 2 }, without_severity: 1 }],
+    weeks: [], components: [] });
+  assert.match(page.element('severity-context').textContent, /all severities for selected repos/i);
+  assert.equal(page.element('severity-total').textContent, '6 open bugs');
+  assert.match(page.element('severity-cards').children[1].className, /is-selected/);
+  assert.equal(page.element('severity-cards').children[0].children[1].textContent, '3');
+});
+
+test('major and critical severity cards receive emphasis alongside filter selection', () => {
+  const page = pageHarness();
+  page.context.renderSeverity({ week_start: '2026-12-11', severity: 'severity/major',
+    severity_open: ['minor', 'moderate', 'major', 'critical'].map((severity) => ({ severity: 'severity/' + severity, open: 1 })),
+    severity_weeks: [{ week_start: '2026-12-11',
+      open_by_severity: { 'severity/minor': 1, 'severity/moderate': 1,
+        'severity/major': 1, 'severity/critical': 1 }, without_severity: 0 }],
+    weeks: [], components: [] });
+  const cards = page.element('severity-cards').children;
+  assert.equal(cards[0].className, 'sev');
+  assert.equal(cards[1].className, 'sev');
+  assert.match(cards[2].className, /is-major/);
+  assert.match(cards[2].className, /is-selected/);
+  assert.match(cards[3].className, /is-critical/);
+  assert.equal(cards[4].className, 'sev');
+});
+
+test('divergent live severity counts suppress the current mix but retain live named cards', () => {
+  const page = pageHarness();
+  page.context.renderSeverity({ week_start: '2026-12-11', severity: 'all',
+    severity_open: [{ severity: 'minor', open: 4 }, { severity: 'major', open: 2 }],
+    severity_weeks: [{ week_start: '2026-12-11', open_by_severity: { minor: 2, major: 3 }, without_severity: 1 }],
+    weeks: [], components: [] });
+  assert.deepEqual(page.element('severity-cards').children.map((card) => card.children[1].textContent), ['4', '2']);
+  assert.equal(page.element('severity-total').textContent, '');
+  assert.equal(page.element('severity-mix').hidden, true);
+  assert.equal(page.element('severity-mix').children.length, 0);
+  assert.match(page.element('severity-context').textContent, /complete current mix unavailable.*current-week sync/i);
+});
+
+test('incomplete or nonmatching current severity snapshot has no proportions or total', () => {
+  const page = pageHarness();
+  const summary = { week_start: '2026-12-11', severity: 'all',
+    severity_open: [{ severity: 'minor', open: 3 }], components: [], weeks: [],
+    severity_weeks: [{ week_start: '2026-12-11', open_by_severity: null, without_severity: null }] };
+  for (const row of [summary.severity_weeks[0],
+    { week_start: '2026-12-04', open_by_severity: { minor: 3 }, without_severity: 1 },
+    { week_start: '2026-12-11', open_by_severity: { minor: 3 }, without_severity: null },
+    { week_start: '2026-12-11', open_by_severity: null, without_severity: 1 }]) {
+    summary.severity_weeks = [row];
+    page.context.renderSeverity(summary);
+    assert.equal(page.element('severity-mix').hidden, true);
+    assert.equal(page.element('severity-mix').children.length, 0);
+    assert.equal(page.element('severity-total').textContent, '');
+    assert.match(page.element('severity-context').textContent, /complete current mix unavailable.*current-week sync/i);
+    assert.equal(page.element('severity-cards').children[0].children[1].textContent, '3');
+  }
+});
+
+test('incomplete current mix keeps all-severity scope and active selection visible', () => {
+  const page = pageHarness();
+  page.context.renderSeverity({ week_start: '2026-12-11', severity: 'major',
+    severity_open: [{ severity: 'minor', open: 4 }, { severity: 'major', open: 2 }],
+    severity_weeks: [{ week_start: '2026-12-11', open_by_severity: null, without_severity: null }],
+    weeks: [], components: [] });
+  const copy = page.element('severity-context').textContent;
+  assert.match(copy, /all severities for selected repos/i);
+  assert.match(copy, /major selected/i);
+  assert.match(copy, /complete current mix unavailable.*current-week sync/i);
+  assert.match(page.element('severity-cards').children[1].className, /is-selected/);
+});
+
+test('severity history control toggles chart and preserves estimated history notes', () => {
+  const page = pageHarness();
+  const summary = { week_start: '2026-12-11', severity: 'all', components: [], weeks: [],
+    severity_open: [{ severity: 'minor', open: 4 }], severity_weeks: [
+      { week_start: '2026-12-04', open_by_severity: { minor: 3 }, without_severity: 1, estimated: true },
+      { week_start: '2026-12-11', open_by_severity: { minor: 4 }, without_severity: 0 },
+    ] };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderSeverity(summary);
+  assert.equal(page.element('severity-history').attributes['aria-expanded'], 'false');
+  assert.equal(page.element('severity-history-content').hidden, true);
+  page.element('severity-history').listeners.get('click')();
+  assert.equal(page.element('severity-history').attributes['aria-expanded'], 'true');
+  assert.equal(page.element('severity-history-content').hidden, false);
+  assert.match(page.element('severity-note').textContent, /estimates/);
+  const zone = page.element('severity-chart').children[0].children.find((node) => node.attributes['data-week'] === '2026-12-04');
+  zone.listeners.get('focus')({ target: zone });
+  assert.match(page.document.body.children[0].children.map((line) => line.textContent).join(' '), /estimated/);
+});
+
+test('full movement history and expanded component mix start at latest week', () => {
+  const page = pageHarness();
+  assert.match(html, /id="movement-scroll"[^>]*class="chart-scroll movement-scroll"/);
+  const weeks = Array.from({ length: 12 }, (_, index) => ({
+    week_start: `2026-12-${String(index + 1).padStart(2, '0')}`,
+    new_total: index + 1, fixed_total: 1,
+    new_by_primary_component: { sql: index + 1 }, fixed_by_primary_component: {},
+  }));
+  const summary = { initialized: true, components: [{ component: 'sql' }], weeks };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.element('movement-scroll').scrollWidth = 1200;
+  page.element('component-mix').scrollWidth = 900;
+  page.context.renderMovement(summary);
+  page.element('movement-history').listeners.get('click')();
+  assert.equal(page.element('movement-scroll').scrollLeft, 1200);
+  page.element('component-mix-toggle').listeners.get('click')();
+  assert.equal(page.element('component-mix').scrollLeft, 900);
+  page.element('movement-scroll').scrollLeft = 300;
+  page.element('component-mix').scrollLeft = 200;
+  page.context.renderMovement(summary);
+  assert.equal(page.element('movement-scroll').scrollLeft, 300, 'redraw should preserve manual history scrolling');
+  assert.equal(page.element('component-mix').scrollLeft, 200, 'redraw should preserve manual mix scrolling');
+  page.element('movement-history').listeners.get('click')();
+  page.element('component-mix').scrollLeft = 0;
+  page.element('movement-history').listeners.get('click')();
+  assert.equal(page.element('component-mix').scrollLeft, 900,
+    'expanding history also brings an already-open component mix to the latest week');
+});
+
+test('primary new-component insight shows two leaders and degrades for one or zero groups', () => {
+  const page = pageHarness();
+  const summary = { week_start: '2026-12-11', severity: 'all', severity_open: [], severity_weeks: [],
+    components: [], weeks: [{ week_start: '2026-12-11', new_total: 47,
+      new_by_primary_component: { 'component/sql-infra': 25, 'component/ddl': 15, 'component/tikv': 7 } }] };
+  page.context.renderSeverity(summary);
+  assert.match(page.element('primary-components').textContent, /primary components.*sql-infra 25.*ddl 15.*40 of 47/i);
+  summary.weeks[0].new_by_primary_component = { 'component/sql-infra': 25, 'component/ddl': 0 };
+  page.context.renderSeverity(summary);
+  assert.match(page.element('primary-components').textContent, /primary component.*sql-infra 25/i);
+  assert.doesNotMatch(page.element('primary-components').textContent, /ddl/);
+  summary.weeks[0].new_by_primary_component = {};
+  page.context.renderSeverity(summary);
+  assert.equal(page.element('primary-components').hidden, true);
+});
+
+test('component table has labeled mobile metrics and keyboard severity tooltip without chips', () => {
+  const page = pageHarness();
+  page.context.renderTable({ severity_open: [{ severity: 'major', open: 1 }], components: [
+    { component: 'sql', open: 2, linked_pr_open: null, new: 1, fixed: 0,
+      open_by_severity: { major: 1 }, new_by_severity: { major: 1 }, fixed_by_severity: {} },
+  ] });
+  const row = page.element('components').children[0];
+  assert.deepEqual(row.children.slice(1).map((cell) => cell.attributes['data-label']),
+    ['Open', 'Linked PR', 'New', 'Fixed']);
+  assert.equal(row.children[2].textContent, '—');
+  assert.equal(row.children[3].children.length, 0);
+  const button = row.children[0].children[1];
+  button.listeners.get('focus')({ target: button });
+  assert.match(page.document.body.children[0].children.map((line) => line.textContent).join(' '), /New 1.*major 1/);
+  const description = row.children[0].children[2];
+  assert.equal(button.attributes['aria-describedby'], description.id);
+  assert.match(description.className, /sr-only/);
+  assert.match(description.textContent, /Open 2.*major 1.*New 1.*major 1.*Fixed 0/);
+  assert.match(html, /@media \(max-width: 720px\)[\s\S]*#components td\.num::before[\s\S]*attr\(data-label\)/);
+});
+
+test('drawer is modal and traps forward and reverse Tab within its controls', () => {
+  const page = pageHarness();
+  assert.match(html, /id="issue-panel"[^>]*aria-modal="true"/);
+  const summary = { initialized: true, severity_open: [], issues: [], components: [
+    { component: 'sql', open: 1, new: 0, fixed: 0, open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} },
+  ] };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderTable(summary);
+  page.element('components').children[0].listeners.get('click')({});
+  assert.equal(page.element('main').inert, true);
+  const first = page.element('issue-close');
+  const middle = page.element('issue-set');
+  const last = page.element('last-issue-link');
+  page.element('issue-panel').focusable = [first, middle, last];
+  let prevented = 0;
+  const keydown = page.listeners.get('keydown');
+  last.focus();
+  keydown({ key: 'Tab', shiftKey: false, preventDefault() { prevented++; } });
+  assert.equal(page.document.activeElement, first);
+  first.focus();
+  keydown({ key: 'Tab', shiftKey: true, preventDefault() { prevented++; } });
+  assert.equal(page.document.activeElement, last);
+  middle.focus();
+  keydown({ key: 'Tab', shiftKey: false, preventDefault() { prevented++; } });
+  assert.equal(page.document.activeElement, middle, 'interior focus follows native Tab');
+  assert.equal(prevented, 2);
+  page.element('issue-close').listeners.get('click')();
+  assert.equal(page.element('main').inert, false);
+  assert.equal(page.document.activeElement, page.element('components').children[0].children[0].children[1]);
+});
+
+test('drawer clears modal background state after Escape, backdrop, and uninitialized data', () => {
+  const page = pageHarness();
+  const summary = { initialized: true, severity_open: [], issues: [], components: [
+    { component: 'sql', open: 1, new: 0, fixed: 0, open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} },
+  ] };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderTable(summary);
+  const open = () => page.element('components').children[0].listeners.get('click')({});
+  open();
+  page.listeners.get('keydown')({ key: 'Escape' });
+  assert.equal(page.element('main').inert, false);
+  assert.equal(page.document.activeElement, page.element('components').children[0].children[0].children[1]);
+  open();
+  page.element('issue-backdrop').listeners.get('click')();
+  assert.equal(page.element('main').inert, false);
+  assert.equal(page.document.activeElement, page.element('components').children[0].children[0].children[1]);
+  open();
+  vm.runInContext('currentSummary = null', page.context);
+  page.context.renderIssues();
+  assert.equal(page.element('main').inert, false);
+  assert.equal(page.element('issue-panel').hidden, true);
+  assert.equal(page.document.activeElement, page.element('repo'));
+});
+
+test('uninitialized API response moves focus out of its closed drawer', async () => {
+  const page = pageHarness();
+  const summary = { initialized: true, severity_open: [], issues: [], components: [
+    { component: 'sql', open: 1, new: 0, fixed: 0, open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} },
+  ] };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderTable(summary);
+  page.element('components').children[0].listeners.get('click')({});
+  assert.equal(page.document.activeElement, page.element('issue-close'));
+  page.context.fetch = async () => ({ ok: true, json: async () => ({
+    initialized: false, repo: 'all', repos: [], repos_needing_init: [],
+  }) });
+  await page.context.load(false);
+  assert.equal(page.element('issue-panel').hidden, true);
+  assert.equal(page.element('main').inert, false);
+  assert.equal(page.document.activeElement, page.element('repo'));
+});
+
+test('disappearing selected component moves focus out of its closed drawer', () => {
+  const page = pageHarness();
+  const summary = { initialized: true, severity_open: [], issues: [], components: [
+    { component: 'sql', open: 1, new: 0, fixed: 0, open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} },
+  ] };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderTable(summary);
+  page.element('components').children[0].listeners.get('click')({});
+  assert.equal(page.document.activeElement, page.element('issue-close'));
+  const updated = { initialized: true, severity_open: [], issues: [], components: [
+    { component: 'ddl', open: 2, new: 0, fixed: 0, open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} },
+  ] };
+  page.context.mockUpdated = updated;
+  vm.runInContext('currentSummary = mockUpdated', page.context);
+  page.context.renderIssues();
+  assert.equal(page.element('issue-panel').hidden, true);
+  assert.equal(page.element('main').inert, false);
+  assert.equal(page.document.activeElement, page.element('repo'));
+});
+
+test('drawer overlays without shrinking main and backdrop closes with focus restoration', () => {
+  const page = pageHarness();
+  assert.doesNotMatch(html, /body\.drawer-open main\s*\{/);
+  assert.match(html, /@media \(max-width: 720px\)[\s\S]*\.drawer\s*\{[^}]*bottom:/);
+  const summary = { initialized: true, severity_open: [], issues: [], components: [
+    { component: 'sql', open: 1, new: 0, fixed: 0, open_by_severity: {}, new_by_severity: {}, fixed_by_severity: {} },
+  ] };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderTable(summary);
+  page.element('components').children[0].listeners.get('click')({});
+  assert.equal(page.element('issue-backdrop').hidden, false);
+  page.element('issue-backdrop').listeners.get('click')();
+  assert.equal(page.element('issue-panel').hidden, true);
+  assert.equal(page.document.activeElement, page.element('components').children[0].children[0].children[1]);
+});
+
+test('weekly count cards show the inclusive date range', () => {
+  const page = pageHarness();
+  page.context.renderCards({ week_start: '2026-12-25', existing_open: 4,
+    new_this_week: 2, fixed_this_week: 1, severity_open: [] });
+  const cards = page.element('totals').children;
+  assert.ok(!cards[0].children.some((child) => child.className === 'week-range'), 'the open count has no week range');
+  assert.equal(cards[1].children[2].textContent, '2026-12-25 to 2026-12-31');
+  assert.equal(cards[2].children[2].textContent, '2026-12-25 to 2026-12-31');
+});
+
+test('headline distinguishes signed weekly net flow from the open snapshot', () => {
+  const page = pageHarness();
+  const summary = { week_start: '2026-12-11', existing_open: 842, new_this_week: 47,
+    fixed_this_week: 14, severity_open: [], weeks: [] };
+  for (const [incoming, resolved, expected] of [[47, 14, '+33'], [9, 14, '−5'], [14, 14, '0']]) {
+    summary.new_this_week = incoming;
+    summary.fixed_this_week = resolved;
+    page.context.renderCards(summary);
+    const headline = page.element('totals').children[0];
+    assert.equal(headline.children[0].textContent, '842');
+    assert.equal(headline.children[1].textContent, 'open bugs');
+    assert.ok(headline.children.map((child) => child.textContent).join(' ').includes(expected + ' net flow this week'));
+  }
+  summary.existing_open = null;
+  summary.new_this_week = null;
+  page.context.renderCards(summary);
+  assert.equal(page.element('totals').children[0].children[0].textContent, '—');
+  assert.ok(!page.element('totals').children[0].children.map((child) => child.textContent).join(' ').includes('NaN'));
+  assert.ok(!page.element('totals').children[0].children.map((child) => child.textContent).join(' ').includes('net flow'));
+});
+
+test('priority counts explicitly belong to each headline total', () => {
+  const page = pageHarness();
+  const summary = { week_start: '2026-12-11', severity: 'all', existing_open: 842,
+    new_this_week: 47, fixed_this_week: 14, weeks: [],
+    severity_open: [{ severity: 'severity/critical', open: 35 }, { severity: 'severity/major', open: 238 }],
+    new_by_severity: { 'severity/critical': 2, 'severity/major': 11 },
+    fixed_by_severity: { 'severity/critical': 0, 'severity/major': 4 } };
+  page.context.renderCards(summary);
+  const cards = page.element('totals').children;
+  for (const [card, critical, major] of [
+    [cards[0], 35, 238], [cards[1], 2, 11], [cards[2], 0, 4],
+  ]) {
+    const breakdown = card.children.find((child) => child.className === 'priority-breakdown');
+    assert.ok(breakdown, 'each total has a priority breakdown');
+    const lines = breakdown.children.map((child) => child.textContent).join(' ');
+    assert.equal(breakdown.children[0].textContent, 'Includes');
+    assert.doesNotMatch(lines, /Of \d+ (open|new|fixed) bugs/);
+    assert.match(lines, new RegExp(`${critical} Critical`));
+    assert.match(lines, new RegExp(`${major} Major`));
+  }
+  assert.ok(cards[0].children.some((child) => child.className === 'net-flow'));
+  assert.match(cards[0].children.find((child) => child.className === 'net-flow').textContent,
+    /47 new.*14 fixed/);
+});
+
+test('filtered or unknown totals do not claim a priority subset', () => {
+  const page = pageHarness();
+  const summary = { week_start: '2026-12-11', severity: 'severity/major', existing_open: 238,
+    new_this_week: 11, fixed_this_week: 4, weeks: [],
+    severity_open: [{ severity: 'severity/critical', open: 35 }, { severity: 'severity/major', open: 238 }],
+    new_by_severity: { 'severity/major': 11 }, fixed_by_severity: { 'severity/major': 4 } };
+  page.context.renderCards(summary);
+  assert.ok(page.element('totals').children.every((card) =>
+    !card.children.some((child) => child.className === 'priority-breakdown')));
+  summary.severity = 'all';
+  summary.existing_open = null;
+  summary.severity_open[0].open = null;
+  page.context.renderCards(summary);
+  assert.ok(!page.element('totals').children[0].children.some((child) => child.className === 'priority-breakdown'));
+});
+
+test('new and fixed cards compare their events with the previous weekly row', () => {
+  const page = pageHarness();
+  const summary = { week_start: '2026-12-11', existing_open: 10, new_this_week: 8,
+    fixed_this_week: 4, severity_open: [], weeks: [
+      { week_start: '2026-12-04', new_total: 5, fixed_total: 6 },
+      { week_start: '2026-12-11', new_total: 8, fixed_total: 4 },
+    ] };
+  page.context.renderCards(summary);
+  let cards = page.element('totals').children;
+  assert.match(cards[1].children.map((child) => child.textContent).join(' '), /↑ 3 from previous week/);
+  assert.match(cards[2].children.map((child) => child.textContent).join(' '), /↓ 2 from previous week/);
+  summary.new_this_week = 5;
+  page.context.renderCards(summary);
+  cards = page.element('totals').children;
+  assert.match(cards[1].children.map((child) => child.textContent).join(' '), /same as previous week/);
+  summary.weeks = summary.weeks.slice(1);
+  page.context.renderCards(summary);
+  assert.ok(!page.element('totals').children[1].children.map((child) => child.textContent).join(' ').includes('previous week'));
+});
+
+test('week comparisons use neutral arrows for up and down', () => {
+  const page = pageHarness();
+  const summary = { week_start: '2026-12-11', existing_open: 10, new_this_week: 8,
+    fixed_this_week: 4, severity_open: [], weeks: [
+      { week_start: '2026-12-04', new_total: 5, fixed_total: 6 },
+      { week_start: '2026-12-11', new_total: 8, fixed_total: 4 },
+    ] };
+  page.context.renderCards(summary);
+  let cards = page.element('totals').children;
+  assert.equal(cards[1].children[3].textContent, '↑ 3 from previous week');
+  assert.equal(cards[1].children[3].className, 'week-comparison');
+  assert.equal(cards[2].children[3].textContent, '↓ 2 from previous week');
+  assert.equal(cards[2].children[3].className, 'week-comparison');
+
+  summary.new_this_week = 3;
+  summary.fixed_this_week = 8;
+  page.context.renderCards(summary);
+  cards = page.element('totals').children;
+  assert.equal(cards[1].children[3].textContent, '↓ 2 from previous week');
+  assert.equal(cards[1].children[3].className, 'week-comparison');
+  assert.equal(cards[2].children[3].textContent, '↑ 2 from previous week');
+  assert.equal(cards[2].children[3].className, 'week-comparison');
+});
+
+test('movement shows recent weeks, full history, and the last two filtered event rows', () => {
+  const page = pageHarness();
+  const weeks = Array.from({ length: 16 }, (_, index) => ({
+    week_start: `2026-${String(8 + Math.floor(index / 4)).padStart(2, '0')}-${String(1 + index % 4 * 7).padStart(2, '0')}`,
+    new_total: index + 1, fixed_total: index % 2,
+    new_by_primary_component: { sql: index + 1 }, fixed_by_primary_component: {},
+  }));
+  const summary = { initialized: true, severity: 'major', components: [{ component: 'sql' }],
+    severity_open: [], severity_weeks: [], weeks };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderMovement(summary);
+  const chartWeeks = () => page.element('new-chart').children[0].children
+    .filter((node) => node.attributes['data-week']).map((node) => node.attributes['data-week']);
+  assert.deepEqual(chartWeeks(), weeks.slice(-8).map((week) => week.week_start));
+  const pairedBars = page.element('new-chart').children[0].children.filter((node) => node.attributes['data-series']);
+  assert.equal(pairedBars.length, 16);
+  assert.equal(pairedBars[0].attributes['data-series'], 'new');
+  assert.equal(pairedBars[1].attributes['data-series'], 'fixed');
+  assert.equal(page.element('component-mix').hidden, true);
+  page.element('component-mix-toggle').listeners.get('click')();
+  assert.equal(page.element('component-mix-toggle').attributes['aria-expanded'], 'true');
+  assert.equal(page.element('component-mix').hidden, false);
+  assert.match(page.element('movement-summary').textContent, /New 31 · Fixed 1 · \+30 net flow/);
+  page.context.window.innerWidth = 390;
+  page.windowListeners.get('resize')();
+  assert.deepEqual(chartWeeks(), weeks.slice(-4).map((week) => week.week_start));
+  const toggle = page.element('movement-history');
+  toggle.listeners.get('click')();
+  assert.equal(toggle.attributes['aria-expanded'], 'true');
+  assert.deepEqual(chartWeeks(), weeks.map((week) => week.week_start));
+  toggle.listeners.get('click')();
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  assert.equal(chartWeeks().length, 4);
+  summary.weeks = weeks.slice(-2).map((week) => ({ ...week, new_total: 2, fixed_total: 4 }));
+  page.context.renderMovement(summary);
+  assert.match(page.element('movement-summary').textContent, /New 4 · Fixed 8 · −4 net flow/,
+    'the callout recalculates from the selected summary');
+});
+
+test('two-week movement callout waits for two known event totals', () => {
+  const page = pageHarness();
+  const summary = { components: [], weeks: [{ week_start: '2026-12-04', new_total: 3, fixed_total: 1 }] };
+  page.context.renderMovement(summary);
+  assert.equal(page.element('movement-summary').hidden, true);
+  summary.weeks.push({ week_start: '2026-12-11', new_total: null, fixed_total: 2 });
+  page.context.renderMovement(summary);
+  assert.equal(page.element('movement-summary').hidden, true);
+});
+
+test('empty movement hides its component detail control', () => {
+  const page = pageHarness();
+  page.context.renderMovement({ components: [], weeks: [] });
+  assert.equal(page.element('component-mix-toggle').hidden, true);
+  assert.equal(page.element('new-chart').children[0].textContent, 'No movement data for this range');
+});
+
+test('each movement week has one keyboard tooltip target', () => {
+  const page = pageHarness();
+  page.context.renderMovement({ components: [], weeks: [
+    { week_start: '2026-12-04', new_total: 3, fixed_total: 1 },
+    { week_start: '2026-12-11', new_total: 2, fixed_total: 4 },
+  ] });
+  const focusable = page.element('new-chart').children[0].children
+    .filter((node) => node.attributes.tabindex === '0');
+  assert.deepEqual(focusable.map((node) => node.attributes['data-week']),
+    ['2026-12-04', '2026-12-11']);
+  focusable[0].listeners.get('focus')({ target: focusable[0] });
+  assert.deepEqual(page.document.body.children[0].children.map((node) => node.textContent),
+    ['2026-12-04 to 2026-12-10', 'New 3', 'Fixed 1']);
+});
+
+test('two zero-count weeks describe a quiet recorded period', () => {
+  const page = pageHarness();
+  page.context.renderMovement({ components: [], weeks: [
+    { week_start: '2026-12-04', new_total: 0, fixed_total: 0 },
+    { week_start: '2026-12-11', new_total: 0, fixed_total: 0 },
+  ] });
+  assert.match(page.element('movement-summary').textContent, /0 net flow/);
+  assert.match(page.element('new-chart').children[0].textContent, /No new or fixed bugs recorded/);
+  assert.doesNotMatch(page.element('movement-note').textContent, /after issue events are synced/);
+});
+
+test('severity legend and chart series use matching solid strokes', () => {
   const page = pageHarness();
   const summary = {
     severity: 'all',
@@ -176,8 +727,161 @@ test('severity legend samples use the plotted line dash patterns', () => {
   for (let index = 0; index < keys.length; index++) {
     const mark = keys[index].children[0];
     assert.equal(mark.id, 'svg');
-    assert.equal(mark.children[0].attributes['stroke-dasharray'] || '', chartLines[index].attributes['stroke-dasharray'] || '');
+    assert.equal(mark.children[0].attributes['stroke-dasharray'], undefined);
+    assert.equal(chartLines[index].attributes['stroke-dasharray'], undefined);
+    assert.equal(mark.children[0].attributes.stroke, chartLines[index].attributes.stroke);
   }
+});
+
+test('severity colors are distinct and readable against the chart background', () => {
+  const page = pageHarness();
+  const colors = ['minor', 'moderate', 'major', 'critical', 'No severity']
+    .map((name) => page.context.severityColor(name));
+  const rgb = colors.map((color) => color.slice(1).match(/../g).map((part) => parseInt(part, 16)));
+  function contrast(channels) {
+    const linear = channels.map((value) => {
+      const normalized = value / 255;
+      return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+    });
+    const luminance = linear.reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+    return 1.05 / (luminance + 0.05);
+  }
+  for (let first = 0; first < rgb.length; first++) {
+    assert.ok(contrast(rgb[first]) >= 4.5, `${colors[first]} is too faint on white`);
+    for (let second = first + 1; second < rgb.length; second++) {
+      const distance = Math.hypot(...rgb[first].map((value, index) => value - rgb[second][index]));
+      assert.ok(distance >= 75, `${colors[first]} and ${colors[second]} are too similar`);
+    }
+  }
+});
+
+test('movement keys sit beside their own charts', () => {
+  const panel = html.split('<h2>Weekly movement</h2>')[1].split('<p id="movement-note"')[0];
+  const positions = ['id="movement-key"', 'id="new-chart"', 'id="component-key"', 'id="component-chart"']
+    .map((id) => panel.indexOf(id));
+  assert.ok(positions.every((position) => position >= 0), 'both movement charts and keys exist');
+  assert.ok(positions.every((position, index) => index === 0 || position > positions[index - 1]), 'each key precedes its chart');
+});
+
+test('movement hover shows both totals for the hovered week', () => {
+  const page = pageHarness();
+  const summary = {
+    components: [{ component: 'sql' }],
+    weeks: [
+      { week_start: '2026-12-04', new_total: 3, fixed_total: 2,
+        new_by_primary_component: { sql: 3 }, fixed_by_primary_component: { sql: 2 } },
+      { week_start: '2026-12-11', new_total: 4, fixed_total: 1,
+        new_by_primary_component: { sql: 4 }, fixed_by_primary_component: { sql: 1 } },
+    ],
+  };
+  page.context.renderMovement(summary);
+  const zone = page.element('new-chart').children[0].children.find((node) => node.attributes['data-week'] === '2026-12-04');
+  assert.ok(zone, 'the first week has a hover area');
+  zone.listeners.get('mouseenter')({ target: zone, clientX: 100, clientY: 100 });
+  const lines = page.document.body.children[0].children.map((node) => node.textContent);
+  assert.equal(lines[0], '2026-12-04 to 2026-12-10');
+  assert.ok(lines.some((line) => line.startsWith('New 3')));
+  assert.ok(lines.some((line) => line.startsWith('Fixed 2')));
+});
+
+test('severity hover shows every series for the hovered week', () => {
+  const page = pageHarness();
+  page.context.renderSeverity({
+    severity: 'all', severity_open: [{ severity: 'minor' }, { severity: 'major' }],
+    severity_weeks: [
+      { week_start: '2026-12-04', open_by_severity: { minor: 3, major: 2 }, without_severity: 1, estimated: true },
+      { week_start: '2026-12-11', open_by_severity: { minor: 4, major: 1 }, without_severity: 0 },
+    ],
+  });
+  const zone = page.element('severity-chart').children[0].children.find((node) => node.attributes['data-week'] === '2026-12-04');
+  assert.ok(zone, 'the first week has a hover area');
+  zone.listeners.get('mouseenter')({ target: zone, clientX: 100, clientY: 100 });
+  const lines = page.document.body.children[0].children.map((node) => node.textContent);
+  assert.equal(lines[0], '2026-12-04 to 2026-12-10 (estimated)');
+  assert.ok(lines.includes('minor 3'));
+  assert.ok(lines.includes('major 2'));
+  assert.ok(lines.includes('No severity 1'));
+});
+
+test('severity hover follows the visual top-to-bottom order for each week', () => {
+  const page = pageHarness();
+  page.context.renderSeverity({ severity: 'all',
+    severity_open: [{ severity: 'minor' }, { severity: 'moderate' }, { severity: 'major' }],
+    severity_weeks: [
+      { week_start: '2026-12-04', open_by_severity: { minor: 3, moderate: 8, major: 5 }, without_severity: 2 },
+      { week_start: '2026-12-11', open_by_severity: { minor: 9, moderate: 4, major: 5 }, without_severity: 1 },
+    ],
+  });
+  const zones = page.element('severity-chart').children[0].children.filter((node) => node.attributes['data-week']);
+  zones[0].listeners.get('mouseenter')({ target: zones[0], clientX: 100, clientY: 100 });
+  assert.deepEqual(page.document.body.children[0].children.map((node) => node.textContent),
+    ['2026-12-04 to 2026-12-10', 'moderate 8', 'major 5', 'minor 3', 'No severity 2']);
+  zones[1].listeners.get('mouseenter')({ target: zones[1], clientX: 100, clientY: 100 });
+  assert.deepEqual(page.document.body.children[0].children.map((node) => node.textContent),
+    ['2026-12-11 to 2026-12-17', 'minor 9', 'major 5', 'moderate 4', 'No severity 1']);
+});
+
+test('movement bars and severity lines use week hover areas with a solid guide', () => {
+  const page = pageHarness();
+  const weeks = [
+    { week_start: '2026-12-04', new_total: 3, fixed_total: 2,
+      new_by_primary_component: { sql: 3 }, fixed_by_primary_component: { sql: 2 } },
+    { week_start: '2026-12-11', new_total: 4, fixed_total: 1,
+      new_by_primary_component: { sql: 4 }, fixed_by_primary_component: { sql: 1 } },
+  ];
+  page.context.renderMovement({ components: [{ component: 'sql' }], weeks });
+  page.context.renderSeverity({ severity: 'all', severity_open: [{ severity: 'minor' }],
+    severity_weeks: weeks.map((week) => ({ week_start: week.week_start, open_by_severity: { minor: 3 }, without_severity: 0 })) });
+  for (const id of ['new-chart', 'severity-chart']) {
+    const children = page.element(id).children[0].children;
+    const zones = children.filter((node) => node.id === 'rect' && node.attributes['data-week']);
+    const guide = children.find((node) => node.id === 'line' && node.attributes['data-guide'] === 'week');
+    assert.equal(zones.length, 2, `${id} needs one hover area per week`);
+    assert.equal(children.filter((node) => node.id === 'circle').length, 0, `${id} still has point dots`);
+    assert.equal(children.filter((node) => node.id === 'line' && node.attributes.tabindex === '0').length, 0,
+      `${id} still has line hover targets`);
+    assert.equal(guide.attributes['stroke-dasharray'], undefined, `${id} guide should be solid`);
+    zones[1].listeners.get('mouseenter')({ target: zones[1], clientX: 100, clientY: 100 });
+    assert.equal(guide.attributes.visibility, 'visible');
+    assert.equal(Number(guide.attributes.x1), Number(zones[1].attributes['data-x']));
+    zones[1].listeners.get('mouseleave')();
+    assert.equal(guide.attributes.visibility, 'hidden');
+  }
+  const bars = page.element('component-chart').children[0].children.filter((node) => node.id === 'rect');
+  assert.ok(bars.length > 0);
+  assert.ok(bars.every((bar) => bar.children.every((child) => child.id !== 'title')),
+    'native SVG titles duplicate the custom tooltip');
+});
+
+test('recent and full movement keep readable geometry while severity redraws on resize', () => {
+  const page = pageHarness();
+  const weeks = Array.from({ length: 16 }, (_, index) => ({
+    week_start: `2026-${String(8 + Math.floor(index / 4)).padStart(2, '0')}-${String(1 + (index % 4) * 7).padStart(2, '0')}`,
+    new_total: index + 2, fixed_total: index + 1,
+    new_by_primary_component: { sql: index + 2 }, fixed_by_primary_component: { sql: index + 1 },
+  }));
+  const summary = { initialized: true, severity: 'all', components: [{ component: 'sql' }], weeks,
+    severity_open: [{ severity: 'minor' }],
+    severity_weeks: weeks.map((week, index) => ({ week_start: week.week_start,
+      open_by_severity: { minor: index + 1 }, without_severity: 0 })) };
+  page.element('new-chart').clientWidth = 280;
+  page.element('severity-chart').clientWidth = 280;
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderMovement(summary);
+  page.context.renderSeverity(summary);
+  assert.ok(Number(page.element('new-chart').children[0].attributes.width) >= 64 + 8 * 66,
+    'movement bars retain a readable minimum width inside the scroll panel');
+  assert.ok(Number(page.element('severity-chart').children[0].attributes.viewBox.split(' ')[2]) <= 280);
+  const bars = page.element('component-chart').children[0].children.filter((node) => node.id === 'rect');
+  assert.ok(Number(bars[1].attributes.x) + Number(bars[1].attributes.width) < Number(bars[2].attributes.x), 'neighboring weeks overlap');
+  const labels = page.element('component-chart').children[0].children.filter((node) => node.id === 'text');
+  assert.equal(labels.length, 8, 'recent component mix labels each visible week');
+  assert.ok(page.windowListeners.has('resize'), 'resize should rerender chart geometry');
+  page.element('new-chart').clientWidth = 520;
+  page.element('severity-chart').clientWidth = 520;
+  page.windowListeners.get('resize')();
+  assert.ok(Number(page.element('new-chart').children[0].attributes.width) >= 520);
 });
 
 test('visible components keep distinct colors across chart, key, table, and reorder', () => {
@@ -204,9 +908,9 @@ test('visible components keep distinct colors across chart, key, table, and reor
     const key = Object.fromEntries(page.element('component-key').children.map((item) => [
       item.children[1].textContent, item.children[0].style.background,
     ]));
-    const bars = Object.fromEntries(page.element('new-chart').children[0].children
+    const bars = Object.fromEntries(page.element('component-chart').children[0].children
       .filter((node) => node.id === 'rect')
-      .map((node) => [node.attributes['aria-label'].split(' ')[2], node.attributes.fill]));
+      .map((node) => [node.attributes['aria-label'].match(/ (?:New|Fixed) (.+) \d+$/)[1], node.attributes.fill]));
     return { table, key, bars };
   }
   const before = readColors();
@@ -245,9 +949,9 @@ test('distinct Other-suffix components keep separate neutral colors and labels',
     const key = Object.fromEntries(page.element('component-key').children.map((item) => [
       item.children[1].textContent, item.children[0].style.background,
     ]));
-    const bars = Object.fromEntries(page.element('new-chart').children[0].children
+    const bars = Object.fromEntries(page.element('component-chart').children[0].children
       .filter((node) => node.id === 'rect')
-      .map((node) => [node.attributes['aria-label'].split(' ')[2], node.attributes.fill]));
+      .map((node) => [node.attributes['aria-label'].match(/ (?:New|Fixed) (.+) \d+$/)[1], node.attributes.fill]));
     return { table, key, bars };
   }
   const before = readColors();

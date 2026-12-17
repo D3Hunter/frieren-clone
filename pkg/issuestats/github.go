@@ -185,6 +185,11 @@ func (c *GitHubClient) fetch(ctx context.Context, query string, page int) (searc
 			// Three waits is the budget. The third rate-limit response is the last retry.
 			waits++
 			delay := retryDelay(resp, c.now())
+			if delay <= 0 {
+				// GitHub can keep rejecting requests at the exact reset second.
+				// Avoid exhausting retries in a tight loop at that boundary.
+				delay = time.Second
+			}
 			c.logger.Info("github rate limit", zap.Int("status", resp.StatusCode), zap.String("query", query), zap.Duration("delay", delay))
 			c.wait(delay)
 			if waits >= 3 {

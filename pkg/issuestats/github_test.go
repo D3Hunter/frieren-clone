@@ -160,6 +160,32 @@ func TestGitHub(t *testing.T) {
 		}
 	})
 
+	t.Run("reset boundary waits before retry", func(t *testing.T) {
+		t.Parallel()
+		now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+		var waits []time.Duration
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if calls == 1 {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+				w.Header().Set("X-RateLimit-Reset", strconvReset(now))
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			writeJSON(w, map[string]any{"total_count": 0, "items": []any{}})
+		}))
+		defer server.Close()
+		client := testGitHubClient(t, server.URL, now)
+		client.wait = func(d time.Duration) { waits = append(waits, d) }
+		if _, err := client.SearchIssues(context.Background(), "repo:acme/widgets is:issue is:open"); err != nil {
+			t.Fatal(err)
+		}
+		if calls != 2 || len(waits) != 1 || waits[0] != time.Second {
+			t.Fatalf("calls = %d, waits = %v", calls, waits)
+		}
+	})
+
 	t.Run("502 and 503 retry twice", func(t *testing.T) {
 		t.Parallel()
 		var waits []time.Duration

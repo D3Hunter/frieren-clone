@@ -21,6 +21,7 @@ type SQLiteStore struct {
 type WeekEvent struct {
 	Number int
 	Kind   string
+	Labels []string
 }
 
 // WeekStats is the saved counts for one repo week.
@@ -31,6 +32,7 @@ type WeekStats struct {
 	OpenCount        *int
 	ScannedAt        *time.Time
 	SeverityRecorded bool
+	LinkedPRRecorded bool
 }
 
 // Open creates the database file and schema. The file uses WAL mode so a reader
@@ -94,6 +96,7 @@ CREATE TABLE IF NOT EXISTS week_events (
   week_start TEXT NOT NULL,
   number INTEGER NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('new', 'fixed')),
+	labels_json TEXT,
   PRIMARY KEY (repo_id, week_start, number, kind)
 );
 CREATE TABLE IF NOT EXISTS week_snapshots (
@@ -101,6 +104,7 @@ CREATE TABLE IF NOT EXISTS week_snapshots (
   week_start TEXT NOT NULL,
   number INTEGER NOT NULL,
   severity TEXT,
+  linked_pr INTEGER,
   PRIMARY KEY (repo_id, week_start, number)
 );
 CREATE TABLE IF NOT EXISTS week_stats (
@@ -111,6 +115,7 @@ CREATE TABLE IF NOT EXISTS week_stats (
   open_count INTEGER,
   scanned_at TEXT,
   severity_recorded INTEGER NOT NULL DEFAULT 0,
+  linked_pr_recorded INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (repo_id, week_start)
 );
 CREATE TABLE IF NOT EXISTS repo_sync (
@@ -127,8 +132,26 @@ CREATE TABLE IF NOT EXISTS settings (
 	if err := s.ensureColumn("week_snapshots", "severity", "severity TEXT"); err != nil {
 		return err
 	}
+	if err := s.ensureColumn("week_snapshots", "linked_pr", "linked_pr INTEGER"); err != nil {
+		return err
+	}
 	if err := s.ensureColumn("week_stats", "severity_recorded", "severity_recorded INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
+	}
+	if err := s.ensureColumn("week_stats", "linked_pr_recorded", "linked_pr_recorded INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("week_events", "labels_json", "labels_json TEXT"); err != nil {
+		return err
+	}
+	// Old events have no observed label history. Freeze their last stored labels
+	// once so future issue updates cannot keep rewriting the displayed trend.
+	if _, err := s.db.Exec(`UPDATE week_events SET labels_json = (
+  SELECT i.labels_json FROM issues i WHERE i.repo_id = week_events.repo_id AND i.number = week_events.number
+) WHERE labels_json IS NULL AND EXISTS (
+  SELECT 1 FROM issues i WHERE i.repo_id = week_events.repo_id AND i.number = week_events.number
+)`); err != nil {
+		return fmt.Errorf("freeze legacy event labels: %w", err)
 	}
 	return nil
 }
@@ -186,6 +209,15 @@ func (s *SQLiteStore) Within(ctx context.Context, fn func(tx *Tx) error) error {
 // Tx is one SQLite transaction.
 type Tx struct {
 	tx *sql.Tx
+}
+
+// FirstStatsWeek returns the earliest stored weekly bucket for a repository.
+func (tx *Tx) FirstStatsWeek(ctx context.Context, repoID int64) (string, error) {
+	var first sql.NullString
+	if err := tx.tx.QueryRowContext(ctx, `SELECT MIN(week_start) FROM week_stats WHERE repo_id = ?`, repoID).Scan(&first); err != nil {
+		return "", fmt.Errorf("first stats week: %w", err)
+	}
+	return first.String, nil
 }
 
 // SaveSettings stores the calendar used to derive week keys.
@@ -333,8 +365,16 @@ func (tx *Tx) ReplaceWeekEvents(ctx context.Context, repoID int64, weekStart str
 		return fmt.Errorf("delete week events: %w", err)
 	}
 	for _, event := range events {
-		if _, err := tx.tx.ExecContext(ctx, `INSERT INTO week_events(repo_id, week_start, number, kind) VALUES(?, ?, ?, ?)`,
-			repoID, weekStart, event.Number, event.Kind); err != nil {
+		var labels any
+		if event.Labels != nil {
+			encoded, err := json.Marshal(event.Labels)
+			if err != nil {
+				return fmt.Errorf("encode event labels: %w", err)
+			}
+			labels = string(encoded)
+		}
+		if _, err := tx.tx.ExecContext(ctx, `INSERT INTO week_events(repo_id, week_start, number, kind, labels_json) VALUES(?, ?, ?, ?, ?)`,
+			repoID, weekStart, event.Number, event.Kind, labels); err != nil {
 			return fmt.Errorf("insert week event: %w", err)
 		}
 	}
@@ -343,7 +383,7 @@ func (tx *Tx) ReplaceWeekEvents(ctx context.Context, repoID int64, weekStart str
 
 // WeekEvents returns the events stored for one week.
 func (tx *Tx) WeekEvents(ctx context.Context, repoID int64, weekStart string) ([]WeekEvent, error) {
-	rows, err := tx.tx.QueryContext(ctx, `SELECT number, kind FROM week_events WHERE repo_id = ? AND week_start = ? ORDER BY number, kind`, repoID, weekStart)
+	rows, err := tx.tx.QueryContext(ctx, `SELECT number, kind, labels_json FROM week_events WHERE repo_id = ? AND week_start = ? ORDER BY number, kind`, repoID, weekStart)
 	if err != nil {
 		return nil, fmt.Errorf("list week events: %w", err)
 	}
@@ -351,8 +391,14 @@ func (tx *Tx) WeekEvents(ctx context.Context, repoID int64, weekStart string) ([
 	var out []WeekEvent
 	for rows.Next() {
 		var event WeekEvent
-		if err := rows.Scan(&event.Number, &event.Kind); err != nil {
+		var labels sql.NullString
+		if err := rows.Scan(&event.Number, &event.Kind, &labels); err != nil {
 			return nil, fmt.Errorf("scan week event: %w", err)
+		}
+		if labels.Valid {
+			if err := json.Unmarshal([]byte(labels.String), &event.Labels); err != nil {
+				return nil, fmt.Errorf("decode event labels: %w", err)
+			}
 		}
 		out = append(out, event)
 	}
@@ -374,11 +420,25 @@ func (tx *Tx) ReplaceSnapshot(ctx context.Context, repoID int64, weekStart strin
 
 // ReplaceSnapshotWithSeverity replaces one week's open snapshot and saves each issue's severity at observation time.
 func (tx *Tx) ReplaceSnapshotWithSeverity(ctx context.Context, repoID int64, weekStart string, issues []Issue, severityLabels []string) error {
+	return tx.replaceSnapshotWithMetadata(ctx, repoID, weekStart, issues, severityLabels, nil, false)
+}
+
+// ReplaceSnapshotWithLinkedPR saves each open issue's severity and whether a linked PR was found.
+func (tx *Tx) ReplaceSnapshotWithLinkedPR(ctx context.Context, repoID int64, weekStart string, issues []Issue, severityLabels []string, linked map[int]struct{}) error {
+	return tx.replaceSnapshotWithMetadata(ctx, repoID, weekStart, issues, severityLabels, linked, true)
+}
+
+func (tx *Tx) replaceSnapshotWithMetadata(ctx context.Context, repoID int64, weekStart string, issues []Issue, severityLabels []string, linked map[int]struct{}, linkedKnown bool) error {
 	if _, err := tx.tx.ExecContext(ctx, `DELETE FROM week_snapshots WHERE repo_id = ? AND week_start = ?`, repoID, weekStart); err != nil {
 		return fmt.Errorf("delete snapshot: %w", err)
 	}
 	for _, issue := range issues {
-		if _, err := tx.tx.ExecContext(ctx, `INSERT INTO week_snapshots(repo_id, week_start, number, severity) VALUES(?, ?, ?, ?)`, repoID, weekStart, issue.Number, Severity(issue.Labels, severityLabels)); err != nil {
+		// The severity-only writer leaves legacy linkage unknown rather than false.
+		var hasLinkedPR any
+		if linkedKnown {
+			_, hasLinkedPR = linked[issue.Number]
+		}
+		if _, err := tx.tx.ExecContext(ctx, `INSERT INTO week_snapshots(repo_id, week_start, number, severity, linked_pr) VALUES(?, ?, ?, ?, ?)`, repoID, weekStart, issue.Number, Severity(issue.Labels, severityLabels), hasLinkedPR); err != nil {
 			return fmt.Errorf("insert snapshot severity: %w", err)
 		}
 	}
@@ -413,15 +473,16 @@ func (tx *Tx) PutWeekStats(ctx context.Context, repoID int64, stats WeekStats) e
 	if stats.ScannedAt != nil {
 		scanned = stats.ScannedAt.UTC().Format(time.RFC3339)
 	}
-	_, err := tx.tx.ExecContext(ctx, `INSERT INTO week_stats(repo_id, week_start, new_count, fixed_count, open_count, scanned_at, severity_recorded)
-VALUES(?, ?, ?, ?, ?, ?, ?)
+	_, err := tx.tx.ExecContext(ctx, `INSERT INTO week_stats(repo_id, week_start, new_count, fixed_count, open_count, scanned_at, severity_recorded, linked_pr_recorded)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(repo_id, week_start) DO UPDATE SET
   new_count = excluded.new_count,
   fixed_count = excluded.fixed_count,
   open_count = excluded.open_count,
   scanned_at = excluded.scanned_at,
-  severity_recorded = excluded.severity_recorded`,
-		repoID, stats.WeekStart, stats.NewCount, stats.FixedCount, open, scanned, stats.SeverityRecorded)
+  severity_recorded = excluded.severity_recorded,
+  linked_pr_recorded = excluded.linked_pr_recorded`,
+		repoID, stats.WeekStart, stats.NewCount, stats.FixedCount, open, scanned, stats.SeverityRecorded, stats.LinkedPRRecorded)
 	if err != nil {
 		return fmt.Errorf("put week stats: %w", err)
 	}
@@ -433,8 +494,8 @@ func (tx *Tx) GetWeekStats(ctx context.Context, repoID int64, weekStart string) 
 	var stats WeekStats
 	var open sql.NullInt64
 	var scanned sql.NullString
-	err := tx.tx.QueryRowContext(ctx, `SELECT new_count, fixed_count, open_count, scanned_at, severity_recorded FROM week_stats WHERE repo_id = ? AND week_start = ?`, repoID, weekStart).
-		Scan(&stats.NewCount, &stats.FixedCount, &open, &scanned, &stats.SeverityRecorded)
+	err := tx.tx.QueryRowContext(ctx, `SELECT new_count, fixed_count, open_count, scanned_at, severity_recorded, linked_pr_recorded FROM week_stats WHERE repo_id = ? AND week_start = ?`, repoID, weekStart).
+		Scan(&stats.NewCount, &stats.FixedCount, &open, &scanned, &stats.SeverityRecorded, &stats.LinkedPRRecorded)
 	if err == sql.ErrNoRows {
 		return WeekStats{}, false, nil
 	}
@@ -536,7 +597,7 @@ FROM issues i JOIN repos r ON r.id = i.repo_id ORDER BY r.name, i.number`)
 			return err
 		}
 
-		eventRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, e.week_start, e.number, e.kind
+		eventRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, e.week_start, e.number, e.kind, e.labels_json
 FROM week_events e JOIN repos r ON r.id = e.repo_id ORDER BY e.week_start, e.number, e.kind`)
 		if err != nil {
 			return fmt.Errorf("load events: %w", err)
@@ -545,8 +606,14 @@ FROM week_events e JOIN repos r ON r.id = e.repo_id ORDER BY e.week_start, e.num
 		for eventRows.Next() {
 			var name string
 			var event StoredEvent
-			if err := eventRows.Scan(&name, &event.WeekStart, &event.Number, &event.Kind); err != nil {
+			var labels sql.NullString
+			if err := eventRows.Scan(&name, &event.WeekStart, &event.Number, &event.Kind, &labels); err != nil {
 				return fmt.Errorf("scan loaded event: %w", err)
+			}
+			if labels.Valid {
+				if err := json.Unmarshal([]byte(labels.String), &event.Labels); err != nil {
+					return fmt.Errorf("decode loaded event labels: %w", err)
+				}
 			}
 			out.Events[name] = append(out.Events[name], event)
 		}
@@ -554,7 +621,7 @@ FROM week_events e JOIN repos r ON r.id = e.repo_id ORDER BY e.week_start, e.num
 			return err
 		}
 
-		snapRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, s.week_start, s.number, s.severity
+		snapRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, s.week_start, s.number, s.severity, s.linked_pr
 FROM week_snapshots s JOIN repos r ON r.id = s.repo_id ORDER BY s.number`)
 		if err != nil {
 			return fmt.Errorf("load snapshots: %w", err)
@@ -564,11 +631,15 @@ FROM week_snapshots s JOIN repos r ON r.id = s.repo_id ORDER BY s.number`)
 			var name string
 			var snap StoredSnapshot
 			var severity sql.NullString
-			if err := snapRows.Scan(&name, &snap.WeekStart, &snap.Number, &severity); err != nil {
+			var linked sql.NullBool
+			if err := snapRows.Scan(&name, &snap.WeekStart, &snap.Number, &severity, &linked); err != nil {
 				return fmt.Errorf("scan loaded snapshot: %w", err)
 			}
 			if severity.Valid {
 				snap.Severity = &severity.String
+			}
+			if linked.Valid {
+				snap.LinkedPR = &linked.Bool
 			}
 			out.Snapshots[name] = append(out.Snapshots[name], snap)
 		}
@@ -576,7 +647,7 @@ FROM week_snapshots s JOIN repos r ON r.id = s.repo_id ORDER BY s.number`)
 			return err
 		}
 
-		statRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, s.week_start, s.new_count, s.fixed_count, s.open_count, s.scanned_at, s.severity_recorded
+		statRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, s.week_start, s.new_count, s.fixed_count, s.open_count, s.scanned_at, s.severity_recorded, s.linked_pr_recorded
 FROM week_stats s JOIN repos r ON r.id = s.repo_id`)
 		if err != nil {
 			return fmt.Errorf("load stats: %w", err)
@@ -587,7 +658,7 @@ FROM week_stats s JOIN repos r ON r.id = s.repo_id`)
 			var stats WeekStats
 			var open sql.NullInt64
 			var scanned sql.NullString
-			if err := statRows.Scan(&name, &stats.WeekStart, &stats.NewCount, &stats.FixedCount, &open, &scanned, &stats.SeverityRecorded); err != nil {
+			if err := statRows.Scan(&name, &stats.WeekStart, &stats.NewCount, &stats.FixedCount, &open, &scanned, &stats.SeverityRecorded, &stats.LinkedPRRecorded); err != nil {
 				return fmt.Errorf("scan loaded stats: %w", err)
 			}
 			if open.Valid {

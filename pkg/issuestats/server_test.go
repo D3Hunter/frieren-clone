@@ -44,9 +44,9 @@ func TestServer(t *testing.T) {
 	}
 	for _, text := range []string{
 		"All repos", "All severities", "Weekly movement", "Open bugs by severity",
-		"new-chart", "severity-chart", "component-key", "trend-grid", "Components",
+		"new-chart", "component-chart", "severity-chart", "component-key", "trend-grid", "Components",
 		"open count appears after init or sync runs during the current week",
-		"No snapshot data for this range", "No movement data for this range",
+		"No open issue history for this range", "No movement data for this range",
 		"createElementNS", "aria-label", "<button", "issue-close",
 	} {
 		if !strings.Contains(page, text) {
@@ -60,7 +60,7 @@ func TestServer(t *testing.T) {
 	if strings.Contains(page, "Math.round(max * fraction)") || !strings.Contains(page, "stroke-dasharray") {
 		t.Fatal("chart lacks distinct integer ticks or severity line patterns")
 	}
-	for _, text := range []string{"No component", "function componentColor(name)", "componentColor(row.component)", "componentColor(name)", "history begins with newly recorded snapshots", "No snapshot for "} {
+	for _, text := range []string{"No component", "function componentColor(name)", "componentColor(row.component)", "componentColor(name)", "Past weeks are estimates", "No complete data for "} {
 		if !strings.Contains(page, text) {
 			t.Fatalf("page missing dashboard contract %q", text)
 		}

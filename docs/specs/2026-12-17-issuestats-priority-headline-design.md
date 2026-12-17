@@ -1,0 +1,9 @@
+# Priority breakdowns in issue stats headline
+
+The approved direction is option A from the browser mock: keep the three headline cards for open, new, and fixed bugs. Each card shows Critical and Major counts as a labeled subset of its own number. The short “Includes” label sits on the same line as the chips, directly beneath the parent total. This keeps the relationship clear without repeating “Of 842 open bugs,” “Of 47 new bugs,” or “Of 14 fixed bugs.” On extremely narrow screens the line may wrap rather than overflow. The weekly net flow remains separately labeled as new minus fixed, rather than a part of the open total. Color gives Critical and Major modest emphasis without making them look like additional headline totals.
+
+The severity selector changes the totals in all three headline cards. Show the subset breakdowns when all severities are selected. When a single severity is selected, hide the breakdowns; the headline total already represents that severity, and showing another severity's unfiltered count beside it would imply a false subset. Repository filtering continues to affect all counts.
+
+Current open counts come from `severity_open`. New and fixed need unique issue counts by severity from the saved current-week event labels, using the same deduplication and filtering as `new_this_week` and `fixed_this_week`. Component counts cannot supply these totals because one issue can belong to multiple components. Add `new_by_severity` and `fixed_by_severity` to the summary response, keyed by severity name. Missing or unknown open counts should not render a claimed subset. If Critical or Major is absent from a count source, omit its chip. A zero count is valid and may be shown.
+
+The first line stays responsive at narrow widths. The breakdown text and colors must remain readable without relying on color alone. The existing severity panel, filters, charts, and issue drawer keep their behavior.

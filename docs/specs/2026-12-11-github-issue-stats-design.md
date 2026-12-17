@@ -11,8 +11,8 @@ This document is the approved design. Implementation planning should follow it. 
 After implementation, a person can:
 
 1. Put a GitHub token in the `GITHUB_TOKEN` environment variable and describe repos in a TOML file.
-2. Run `issuestats init -config issuestats.toml` to store issues that are open at that moment.
-3. Run `issuestats sync -config issuestats.toml` to record, week by week, issues created in each week and issues closed in each week.
+2. Run `issuestats init -config issuestats.toml` to store issues that are open at that moment and backfill weekly new and fixed movement for the current calendar month and three preceding months.
+3. Run `issuestats sync -config issuestats.toml` to keep recording, week by week, issues created and closed.
 4. Run `issuestats serve -config issuestats.toml` and open `http://127.0.0.1:8080` to see current open counts, a component breakdown, and weekly new and fixed stacks.
 
 `make build` and `make run` keep building and running the Feishu bot in `cmd/frieren`. The new binary is built with `make build-issuestats`, which runs `go build -o bin/issuestats ./cmd/issuestats`.
@@ -33,7 +33,7 @@ After implementation, a person can:
 
 - Any change to Feishu messages, MCP commands, or `cmd/frieren` behavior.
 - A timer inside `serve`. A person or cron runs `sync`.
-- Weeks before the week that contains `init`.
+- Weeks before the four-month init history window.
 - A historical open-count line chart. Open snapshots are stored per week. The page shows open numbers for the current week.
 - Signing in to the web page. The default listen address is loopback, and the server does not check credentials.
 - GitHub App authentication. The only credential is `GITHUB_TOKEN`.
@@ -129,7 +129,7 @@ A week is a half-open interval in the configured timezone: `[start, start+7 days
 
 The stored week key is `start` formatted as `2006-01-02` in that timezone. The current week is the week that contains the clock time of the command.
 
-`init` records `initialized_at` in UTC. The first scanned week is the week that contains `initialized_at`. `sync` walks from that week through the current week, inclusive. Earlier weeks are not requested.
+`init` records `initialized_at` in UTC. It scans from the week containing the first day of the current calendar month minus three months through the current week. The first weekly bucket may begin before that month. `sync` walks from the earliest saved stats week, or the init week when there is no earlier one, through the current week.
 
 ## 6. GitHub queries
 
@@ -257,16 +257,15 @@ For each repo it:
 2. Runs the open-snapshot search.
 3. In one transaction, upserts those issues, including labels, state, and timestamps, replaces `week_snapshots` for the current week with exactly those issue numbers, and sets `week_stats.open_count` to that count. A snapshot number is never written without its `issues` row in the same transaction. `new_count` and `fixed_count` stay at their previous values, or `0` when the stats row is new. `scanned_at` is left unchanged by init. Zero open issues still write the `week_stats` row with `open_count = 0`.
 4. Inserts `repo_sync.initialized_at` only when that repo has no init time yet.
+5. Scans the four-month weekly history for created and closed issues, using each issue's own `created_at` or `closed_at` to assign it to a week. Past weeks get movement events and counts, but no inferred open snapshot. The current week also gets movement events and a fresh open snapshot. A retry skips past weeks already scanned and scans the current week only if it has not yet been scanned.
 
 Running `init` again refreshes the open issues and the current week's snapshot. It does not delete `week_events`. Issues that were stored earlier and are absent from the new open result keep their last stored state. They drop out of the current snapshot because the snapshot is replaced, so they are not counted as open.
-
-Init does not search created or closed ranges. Those are `sync`'s job.
 
 ## 10. Sync
 
 `sync` requires the token. Before it searches, it checks every configured repo. If any repo has no `initialized_at`, the command exits non-zero and names each missing repo. It does not scan the repos that are already initialized.
 
-For each initialized repo, `sync` walks weeks from the init week through the current week.
+For each initialized repo, `sync` walks weeks from the earliest saved stats week (or the init week if there is no earlier one) through the current week.
 
 - A past week whose `week_stats.scanned_at` is already set is skipped.
 - `sync -rebuild` scans those past weeks again.
@@ -284,11 +283,11 @@ For a week that is scanned, inside one transaction:
 
 A search, split, or database error rolls that transaction back, logs the repo, week, and query, and exits non-zero. Weeks committed earlier in the same run stay committed. Later weeks are not started.
 
-An issue closed and then reopened during the current week disappears from the fixed set on the next `sync`, because the current week's events are replaced from the latest `closed_at`. A past week is left as stored. `sync -rebuild` recomputes past weeks from the timestamps GitHub returns at rebuild time.
+An issue closed and then reopened during the current week disappears from the fixed set on the next `sync`, because the current week's events are replaced from the latest `closed_at`. A past week is left as stored. `sync -rebuild` recomputes past weeks from the timestamps GitHub returns at rebuild time, but keeps the saved labels of events already recorded for those weeks.
 
 ## 11. Classification
 
-Classification uses the labels stored on the issue and the `severity_labels` and `component_labels` of that issue's own repo. Another repo's lists are not used. It runs when the summary is built, so editing that repo's label lists changes the page without a rescan.
+Current open counts use the issue's latest stored labels. Each new or fixed event saves the labels observed for that event, and historical movement uses those saved labels. A later issue relabel changes later open snapshots and events, without moving earlier trend bars. The database migration freezes existing events with the latest labels available at migration time; labels from before that observation cannot be reconstructed. Classification still uses the `severity_labels` and `component_labels` of that issue's own repo when the summary is built, so editing those lists can change the page without a rescan. Another repo's lists are not used.
 
 Label comparison is case-insensitive.
 
@@ -326,13 +325,13 @@ Open numbers use the current week's snapshot only.
 
 The current-week cards `new_this_week` and `fixed_this_week` are the totals for the current week. Each card counts an issue once. An issue that is both new and fixed increments both cards.
 
-The component table has one row per configured component label, then one row per other `component/` or fallback `sig/` label that has a count. Names are compared case-insensitively and the first spelling wins. Membership is repo config order, then each repo's list order, then the extra labels alphabetically. The rows are then ordered by open count, largest first. A null open count sorts after every number, including zero. Equal counts keep the membership order. Configured rows stay present when the count is zero. Each row has:
+The component table has one row per configured `component_labels` entry and does not show rows for other observed labels. A configured `sig/` label is included when it appears in that list. Names are compared case-insensitively and the first spelling wins. Membership is repo config order, then each repo's list order. The rows are then ordered by open count, largest first. A null open count sorts after every number, including zero. Equal counts keep the membership order. Configured rows stay present when the count is zero. Each row has:
 
 - `open`
 - `new` and `fixed` totals for the current week
 - `new_by_severity` and `fixed_by_severity` with one key per severity display-list entry, in that order
 
-Weekly stacks cover every week from the earliest selected init week through the current week. Each week has `new_by_component` and `fixed_by_component`. A repo initialized later contributes nothing before its own init week. Components with a zero count are still present so the stack colors stay stable.
+Weekly stacks cover every week from the earliest selected stats or init week through the current week. Each week has `new_by_component` and `fixed_by_component`. A repo contributes nothing before its own first stats or init week. Components with a zero count are still present so the stack colors stay stable.
 
 ## 13. HTTP page
 
@@ -445,12 +444,12 @@ Store tests use a temporary database file. They upsert an issue, replace a week'
 
 Sync tests use a fake `SearchClient`. They show that:
 
-- `init` stores the open issues, including labels, and the current-week snapshot, and does not emit a created or closed query.
+- `init` stores the open issues, including labels, and the current-week snapshot, and backfills created and closed events for four calendar months.
 - `init` of an empty open set writes `open_count = 0` and no snapshot rows.
 - The current-week open search during `sync` upserts labels for an issue that was not created or closed in that week, and every snapshot number has an `issues` row.
 - A second `init` replaces the snapshot and keeps existing week events.
 - `sync` records new and fixed, including one issue that is both.
-- `sync` does not request a week before the init week.
+- `sync` does not request a week before the first saved stats or init week.
 - A second `sync` skips a past week whose `scanned_at` is set, and still searches the current week.
 - `sync -rebuild` searches that past week again and does not replace its snapshot.
 - A failed search leaves the week without `scanned_at`, and the previous week remains.
@@ -459,7 +458,7 @@ Sync tests use a fake `SearchClient`. They show that:
 Summary tests use rows in memory, no HTTP. They show that:
 
 - The first matching severity on the issue's own repo wins. The other repo's severity list is ignored.
-- A missing severity stays unlabeled. A missing component is listed under the issue's `sig/` labels, and an unconfigured `component/` label is its own row.
+- A missing severity stays unlabeled. The component table shows only configured labels, including a `sig/` label when explicitly configured; an unconfigured `component/` label does not create a table row.
 - An issue with `sql` and `storage` is in both component rows and once in `new_this_week`.
 - An issue that is both new and fixed increments both cards and both stacks.
 - A severity filter of `major` narrows the table and the weekly stacks, while `severity_open` still lists the whole display list.

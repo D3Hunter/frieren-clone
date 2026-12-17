@@ -11,6 +11,9 @@ func TestQuery(t *testing.T) {
 	if got := OpenQuery("pingcap/tidb", "label:type/bug"); got != "repo:pingcap/tidb is:issue is:open label:type/bug" {
 		t.Fatalf("open = %q", got)
 	}
+	if got := LinkedPRQuery("pingcap/tidb", "label:type/bug"); got != "repo:pingcap/tidb is:issue is:open label:type/bug linked:pr" {
+		t.Fatalf("linked PR = %q", got)
+	}
 
 	loc, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {

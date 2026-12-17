@@ -34,10 +34,16 @@
     letter-spacing: 0;
     font-weight: 550;
     color: var(--ink);
-    background: var(--surface);
+    appearance: none;
+    -webkit-appearance: none;
+    background-color: var(--surface);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%23624582' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.8'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 13px center;
+    background-size: 16px 16px;
     border: 1px solid var(--line);
     border-radius: 10px;
-    padding: 9px 12px;
+    padding: 9px 40px 9px 12px;
     min-width: 200px;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   }
@@ -50,24 +56,52 @@
     border: 1px solid #e9c4b0;
   }
   .note { background: var(--surface); color: var(--muted); border-color: var(--line); }
-  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-  .kpi, .panel, .sev {
+  .kpis { display: grid; grid-template-columns: 1.5fr 1fr 1fr; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); }
+  .panel, .sev {
     background: var(--surface);
     border: 1px solid var(--line);
     box-shadow: var(--shadow);
   }
-  .kpi { position: relative; overflow: hidden; border-radius: 16px; padding: 18px 18px 16px 20px; }
-  .kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
+  .kpi { position: relative; display: grid; grid-template-columns: max-content max-content; grid-template-rows: auto auto; column-gap: 14px; justify-content: center; align-content: center; min-width: 0; padding: 16px 20px; }
+  .kpi:not(:last-child) { border-right: 1px solid var(--line); }
+  .kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
   .kpi-open::before, .kpi-new::before { background: #624582; }
   .kpi-fixed::before { background: #bf6845; }
   .kpi b, .sev b { display: block; font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
-  .kpi b { font-size: 40px; line-height: 1.05; }
+  .kpi b { grid-column: 1; grid-row: 1 / 3; align-self: center; font-size: 38px; line-height: 1.05; }
   .kpi span, .sev span { color: var(--muted); font-size: 13px; }
+  .kpi span, .kpi .week-range { grid-column: 2; white-space: nowrap; }
+  .kpi span { grid-row: 1; align-self: end; }
+  .kpi .week-range { grid-row: 2; align-self: start; display: block; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .kpi-open span { grid-row: 1 / 3; align-self: center; }
+  .kpi-open { justify-content: start; padding-left: 28px; }
+  .kpi-open b { font-size: clamp(44px, 5vw, 68px); }
+  .kpi .net-flow, .kpi .week-comparison { grid-column: 1 / -1; grid-row: auto; color: var(--muted); font-size: 12px; white-space: normal; }
+  .kpi .net-flow { margin: 8px 0 0; color: #9c3659; font-weight: 700; }
+  .kpi .net-flow.is-negative { color: #4d7a69; }
+  .kpi .week-comparison { margin-top: 5px; }
+  .kpi .priority-breakdown { grid-column: 1 / -1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 9px; }
+  .priority-breakdown .priority-intro { color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .priority-breakdown .priority-chip { padding: 2px 7px; border: 1px solid; border-radius: 6px; font-size: 11px; font-weight: 750; white-space: nowrap; }
+  .priority-chip.is-critical { background: #faedf4; border-color: #c591af; color: #7d2258; }
+  .priority-chip.is-major { background: #fff0e8; border-color: #dca38b; color: #9e3f23; }
+  .kpi-open .net-flow { padding-top: 8px; border-top: 1px solid var(--line); }
   .panel { border-radius: 16px; padding: 18px; margin-top: 12px; }
-  .severity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(95px, 1fr)); gap: 6px; margin-top: 10px; }
-  .sev { border-radius: 12px; padding: 8px 10px; box-shadow: none; background: #f7f2ee; }
+  .severity-context, .severity-total { margin: 4px 0 8px; color: var(--muted); font-size: 12px; }
+  .severity-total { font-weight: 700; color: var(--ink); }
+  .severity-mix { display: flex; width: 100%; height: 16px; overflow: hidden; border-radius: 99px; background: #eee6e0; }
+  .severity-mix span { display: block; min-width: 0; }
+  .severity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 6px; margin-top: 10px; }
+  .sev { min-width: 0; border-radius: 12px; padding: 8px 10px; box-shadow: none; background: #f7f2ee; }
+  .sev.is-selected { border-color: #624582; background: #f3eaf7; box-shadow: inset 0 0 0 1px #624582; }
+  .sev.is-major { background: #fff0e8; border-color: #dca38b; }
+  .sev.is-major b, .sev.is-major span { color: #9e3f23; }
+  .sev.is-critical { background: #faedf4; border-color: #c591af; }
+  .sev.is-critical b, .sev.is-critical span { color: #7d2258; }
   .sev .mark { height: 4px; border-radius: 99px; margin-bottom: 6px; }
   .sev b { font-size: 19px; }
+  .primary-components { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: #f7f2ee; color: var(--ink); font-size: 12px; }
+  .severity-history-actions { margin-top: 14px; }
   .table-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
@@ -78,9 +112,7 @@
   tr:hover td { background: #f8fafc; }
   .comp { font-weight: 650; }
   .comp .swatch { margin-right: 8px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; margin-top: 6px; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; font-size: 11px; font-weight: 550; color: #334155; }
-  .chip i, .swatch { width: 7px; height: 7px; border-radius: 99px; display: inline-block; }
+  .swatch { width: 7px; height: 7px; border-radius: 99px; display: inline-block; }
   .tip {
     position: fixed;
     z-index: 20;
@@ -117,43 +149,73 @@
     border: 1px solid var(--line);
     box-shadow: 0 16px 48px rgba(15, 23, 42, 0.18);
   }
-  body.drawer-open main { max-width: calc(100vw - 500px); margin-left: 24px; margin-right: 476px; }
+  .issue-backdrop { position: fixed; z-index: 29; inset: 0; border: 0; background: rgba(48, 38, 55, 0.24); cursor: pointer; }
   .drawer .issue-scroll { flex: 1; min-height: 0; margin-top: 12px; overflow: auto; }
+  .issue-table { table-layout: fixed; }
+  .issue-table th:first-child, .issue-table td:first-child { width: 86px; }
+  .issue-table td.title, .issue-table td.title a { overflow-wrap: anywhere; word-break: break-word; }
   .issue-scroll thead th { position: sticky; top: 0; background: #fff; z-index: 1; }
   .issue-table a { color: #624582; font-weight: 650; text-decoration: none; }
   .issue-table a:hover { text-decoration: underline; }
   .issue-table .title a { color: var(--ink); font-weight: 550; }
+  .issue-severity { display: block; width: max-content; max-width: 100%; margin-top: 6px; padding: 2px 6px; border-left: 3px solid; border-radius: 3px; background: #f7f2ee; color: var(--muted); font-size: 11px; font-weight: 650; }
   .trend-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; }
   .trend-grid .panel { margin-top: 0; min-width: 0; }
-  .chart-scroll { overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; }
-  .chart-scroll svg { display: block; }
+  .chart-scroll { overflow: hidden; padding-bottom: 4px; }
+  .chart-scroll svg { display: block; width: 100%; }
+  .movement-scroll { overflow-x: auto; }
+  .movement-scroll svg { width: auto; max-width: none; }
+  .movement-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .chart-control { border: 0; background: none; padding: 4px 0; color: #624582; font: inherit; font-size: 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .chart-control:focus-visible { outline: 2px solid #624582; outline-offset: 3px; }
+  .movement-summary { margin: 8px 0; color: var(--muted); font-size: 12px; }
+  #component-mix { margin-top: 12px; }
   .chart-note { min-height: 36px; margin: 8px 0 0; color: var(--muted); font-size: 12px; }
   .chart-empty { color: var(--muted); padding: 52px 12px; text-align: center; }
   .chart-key { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; color: var(--muted); font-size: 12px; }
+  .component-title { margin: 2px 0 4px 48px; color: var(--muted); font-size: 11px; }
+  #component-key { margin-left: 48px; }
   .chart-key span { display: inline-flex; align-items: center; gap: 5px; }
   .chart-key i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
   .chart-key svg { display: inline-block; }
   .chart-scroll [tabindex]:focus-visible { outline: 2px solid #302637; outline-offset: 3px; }
+  .chart-scroll rect[data-week]:focus { outline: none; }
   .comp button { padding: 3px 0; border: 0; background: none; color: #624582; font: inherit; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  #components tr { cursor: pointer; }
   #components tr.is-selected td { background: #f4edf7; }
   .close { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
   [hidden] { display: none !important; }
+  @media (max-width: 1049px) {
+    .kpi { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
+    .kpi b, .kpi span, .kpi .week-range, .kpi-open span { grid-column: 1; grid-row: auto; }
+  }
   @media (max-width: 720px) {
     header, .kpis, .trend-grid { display: grid; grid-template-columns: 1fr; }
     main { padding: 20px 14px 40px; }
-    body.drawer-open main { max-width: none; margin: 0; padding-bottom: 48vh; }
-    .drawer { top: auto; left: 12px; height: 46vh; width: auto; }
+    .kpi { justify-content: start; }
+    .kpi:not(:last-child) { border-right: 0; border-bottom: 1px solid var(--line); }
+    .severity-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .table-wrap { overflow-x: visible; }
+    .table-wrap table, #components, #components tr { display: block; width: 100%; }
+    .table-wrap thead { display: none; }
+    #components tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+    #components td { min-width: 0; border: 0; padding: 7px 9px; }
+    #components td.comp { grid-column: 1 / -1; overflow-wrap: anywhere; }
+    #components td.num { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; border-radius: 8px; background: #f7f2ee; text-align: right; }
+    #components td.num::before { content: attr(data-label); color: var(--muted); font-size: 11px; font-weight: 600; text-align: left; }
+    .drawer { top: auto; bottom: 0; right: 0; left: 0; width: 100%; height: min(72vh, 640px); padding-bottom: max(16px, env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; }
     h1 { font-size: 26px; }
     .kpi b { font-size: 32px; }
   }
 </style>
 </head>
 <body>
-<main>
+<main id="main">
   <header>
     <div>
       <p class="eyebrow">Issue stats</p>
-      <h1>Bug tracking</h1>
+      <h1>Bug backlog</h1>
     </div>
     <div class="filters">
       <label>Repo
@@ -170,33 +232,48 @@
     <section id="totals" class="kpis"></section>
     <div class="trend-grid">
       <section class="panel">
-        <h2>Weekly movement</h2>
+        <div class="panel-head"><h2>Weekly movement</h2><button id="movement-history" class="chart-control" type="button" aria-expanded="false" aria-controls="new-chart">Full history</button></div>
+        <p id="movement-summary" class="movement-summary"></p>
         <div id="movement-key" class="chart-key"></div>
-        <div id="component-key" class="chart-key"></div>
-        <div id="new-chart" class="chart-scroll"></div>
+        <div id="movement-scroll" class="chart-scroll movement-scroll">
+          <div id="new-chart"></div>
+        </div>
+        <div class="movement-actions"><button id="component-mix-toggle" class="chart-control" type="button" aria-expanded="false" aria-controls="component-mix">Component mix</button></div>
+        <div id="component-mix" class="chart-scroll movement-scroll" hidden>
+          <p id="component-title" class="component-title">Primary component mix</p>
+          <div id="component-key" class="chart-key"></div>
+          <div id="component-chart"></div>
+        </div>
         <p id="movement-note" class="chart-note"></p>
       </section>
       <section class="panel">
         <h2>Open bugs by severity</h2>
-        <div id="severity-key" class="chart-key"></div>
-        <div id="severity-chart" class="chart-scroll"></div>
-        <p id="severity-note" class="chart-note"></p>
+        <p id="severity-context" class="severity-context"></p>
+        <p id="severity-total" class="severity-total"></p>
+        <div id="severity-mix" class="severity-mix" role="img" aria-label="Current severity mix"></div>
         <div id="severity-cards" class="severity-grid"></div>
-        <p id="unlabeled" class="unlabeled" hidden></p>
+        <p id="primary-components" class="primary-components" hidden></p>
+        <div class="severity-history-actions"><button id="severity-history" class="chart-control" type="button" aria-expanded="false" aria-controls="severity-history-content">History</button></div>
+        <div id="severity-history-content" hidden>
+          <div id="severity-key" class="chart-key"></div>
+          <div id="severity-chart" class="chart-scroll"></div>
+          <p id="severity-note" class="chart-note"></p>
+        </div>
       </section>
     </div>
     <section class="panel">
       <h2>Components</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Component</th><th class="num">Open</th><th class="num">New</th><th class="num">Fixed</th></tr></thead>
+          <thead><tr><th>Component</th><th class="num">Open</th><th class="num">Linked PR</th><th class="num">New</th><th class="num">Fixed</th></tr></thead>
           <tbody id="components"></tbody>
         </table>
       </div>
     </section>
   </div>
 </main>
-<aside id="issue-panel" class="drawer" role="dialog" aria-labelledby="issue-name" hidden>
+<button id="issue-backdrop" class="issue-backdrop" type="button" aria-label="Close issue list" hidden></button>
+<aside id="issue-panel" class="drawer" role="dialog" aria-modal="true" aria-labelledby="issue-name" hidden>
   <div class="panel-head">
     <h2><span id="issue-name">Issues</span><span id="issue-count" class="count"></span></h2>
     <button id="issue-close" class="close" type="button">Close</button>
@@ -233,8 +310,10 @@ const neutralPalette = ["#8c8581", "#9c928d", "#78726e", "#aea39d", "#706a66", "
 const assignedComponentColors = new Map();
 const usedComponentColors = new Set();
 const svgNS = "http://www.w3.org/2000/svg";
-const severityDashPatterns = ["", "8 4", "2 4", "10 3 2 3", "1 5"];
 let loadVersion = 0;
+let movementFullHistory = false;
+let componentMixExpanded = false;
+let severityHistoryExpanded = false;
 
 function labelName(name) {
   const slash = name.lastIndexOf("/");
@@ -281,11 +360,11 @@ function componentColor(name) {
 }
 function severityColor(name) {
   const key = labelName(name).toLowerCase();
-  if (key === "critical") return "#9f4f58";
-  if (key === "major") return "#bf6845";
-  if (key === "moderate") return "#b49252";
-  if (key === "minor") return "#78959c";
-  return "#8e718f";
+  if (key === "critical") return "#9c2f6d";
+  if (key === "major") return "#d04424";
+  if (key === "moderate") return "#967100";
+  if (key === "minor") return "#007f9e";
+  return "#52647a";
 }
 function showTip(event, lines) {
   tip.hidden = false;
@@ -353,16 +432,74 @@ function fillSeverities(names, selected) {
 }
 
 function renderOpenNote(summary) {
-  const missing = summary.existing_open === null
+  const missingOpen = summary.existing_open === null
     || summary.severity_open.some(function (item) { return item.open === null; })
     || summary.components.some(function (row) { return row.open === null; });
-  document.getElementById("open-note").hidden = !missing;
+  const missingLinked = summary.components.some(function (row) { return row.linked_pr_open === null; });
+  const note = document.getElementById("open-note");
+  note.hidden = !missingOpen && !missingLinked;
+  if (missingOpen && missingLinked) note.textContent = "open and linked PR counts appear after init or sync runs during the current week";
+  else if (missingOpen) note.textContent = "open count appears after init or sync runs during the current week";
+  else if (missingLinked) note.textContent = "linked PR count appears after init or sync runs during the current week";
+}
+
+function weekRange(weekStart) {
+  // UTC calendar arithmetic keeps the configured week dates independent of the browser timezone.
+  const end = new Date(weekStart + "T00:00:00Z");
+  end.setUTCDate(end.getUTCDate() + 6);
+  return weekStart + " to " + end.toISOString().slice(0, 10);
+}
+
+function signedNetFlow(incoming, resolved) {
+  if (!Number.isFinite(incoming) || !Number.isFinite(resolved)) return null;
+  const difference = incoming - resolved;
+  return difference > 0 ? "+" + formatCount(difference)
+    : difference < 0 ? "\u2212" + formatCount(-difference) : "0";
+}
+
+function previousWeekComparison(current, weeks, field) {
+  if (!Number.isFinite(current) || !weeks || weeks.length < 2) return "";
+  const previous = weeks[weeks.length - 2][field];
+  if (!Number.isFinite(previous)) return "";
+  const change = current - previous;
+  if (change === 0) return "same as previous week";
+  return (change > 0 ? "↑ " : "↓ ") + formatCount(Math.abs(change)) + " from previous week";
+}
+
+function visibleMovementWeeks(weeks, fullHistory, viewportWidth) {
+  if (fullHistory) return weeks;
+  return weeks.slice(-(viewportWidth <= 720 ? 4 : 8));
+}
+
+function priorityBreakdown(summary, kind, total) {
+  if ((summary.severity && summary.severity !== "all") || !Number.isFinite(total)) return null;
+  const counts = kind === "open"
+    ? (summary.severity_open || []).map(function (item) { return [item.severity, item.open]; })
+    : Object.entries(summary[kind + "_by_severity"] || {});
+  const priorities = ["critical", "major"].map(function (priority) {
+    const found = counts.find(function (item) { return labelName(item[0]).toLowerCase() === priority; });
+    return found ? { name: priority, count: found[1] } : null;
+  }).filter(function (item) { return item && Number.isFinite(item.count) && item.count >= 0; });
+  if (!priorities.length || priorities.reduce(function (sum, item) { return sum + item.count; }, 0) > total) return null;
+  const breakdown = document.createElement("div");
+  breakdown.className = "priority-breakdown";
+  const intro = document.createElement("small");
+  intro.className = "priority-intro";
+  intro.textContent = "Includes";
+  breakdown.appendChild(intro);
+  priorities.forEach(function (item) {
+    const chip = document.createElement("small");
+    chip.className = "priority-chip is-" + item.name;
+    chip.textContent = formatCount(item.count) + " " + item.name[0].toUpperCase() + item.name.slice(1);
+    breakdown.appendChild(chip);
+  });
+  return breakdown;
 }
 
 function renderCards(summary) {
   const totals = document.getElementById("totals");
   totals.replaceChildren();
-  [["existing open", summary.existing_open, "kpi kpi-open"], ["new this week", summary.new_this_week, "kpi kpi-new"], ["fixed this week", summary.fixed_this_week, "kpi kpi-fixed"]].forEach(function (pair) {
+  [["open bugs", summary.existing_open, "kpi kpi-open", false], ["new this week", summary.new_this_week, "kpi kpi-new", true], ["fixed this week", summary.fixed_this_week, "kpi kpi-fixed", true]].forEach(function (pair) {
     const card = document.createElement("div");
     card.className = pair[2];
     const value = document.createElement("b");
@@ -370,51 +507,36 @@ function renderCards(summary) {
     const label = document.createElement("span");
     label.textContent = pair[0];
     card.append(value, label);
+    const kind = pair[2] === "kpi kpi-open" ? "open" : pair[2] === "kpi kpi-new" ? "new" : "fixed";
+    const breakdown = priorityBreakdown(summary, kind, pair[1]);
+    if (breakdown) card.appendChild(breakdown);
+    if (pair[2] === "kpi kpi-open") {
+      const flow = signedNetFlow(summary.new_this_week, summary.fixed_this_week);
+      if (flow !== null) {
+        const net = document.createElement("small");
+        net.className = "net-flow" + (flow.startsWith("\u2212") ? " is-negative" : "");
+        net.textContent = flow + " net flow this week · "
+          + formatCount(summary.new_this_week) + " new − " + formatCount(summary.fixed_this_week) + " fixed";
+        net.title = "New bugs minus fixed bugs this week; this is not a change in open snapshots.";
+        card.appendChild(net);
+      }
+    }
+    if (pair[3]) {
+      const range = document.createElement("small");
+      range.className = "week-range";
+      range.textContent = weekRange(summary.week_start);
+      card.appendChild(range);
+      const comparison = previousWeekComparison(pair[1], summary.weeks, pair[2] === "kpi kpi-new" ? "new_total" : "fixed_total");
+      if (comparison) {
+        const detail = document.createElement("small");
+        detail.className = "week-comparison";
+        detail.textContent = comparison;
+        card.appendChild(detail);
+      }
+    }
     totals.appendChild(card);
   });
 
-  const severities = document.getElementById("severity-cards");
-  severities.replaceChildren();
-  let total = 0;
-  let known = true;
-  summary.severity_open.forEach(function (item) {
-    if (item.open === null) known = false;
-    else total += item.open;
-  });
-  summary.severity_open.forEach(function (item) {
-    const card = document.createElement("div");
-    card.className = "sev";
-    const mark = document.createElement("div");
-    mark.className = "mark";
-    mark.style.background = severityColor(item.severity);
-    const value = document.createElement("b");
-    value.textContent = formatCount(item.open);
-    const label = document.createElement("span");
-    label.textContent = labelName(item.severity);
-    card.append(mark, value, label);
-    severities.appendChild(card);
-  });
-  const unlabeled = document.getElementById("unlabeled");
-  const openTotal = summary.existing_open;
-  const missing = known && openTotal !== null ? openTotal - total : 0;
-  unlabeled.hidden = !(missing > 0);
-  if (missing > 0) unlabeled.textContent = formatCount(missing) + " with no severity label";
-}
-
-function chips(parent, counts, order) {
-  const visible = order.filter(function (name) { return (counts[name] || 0) > 0; });
-  if (visible.length === 0) return;
-  const row = document.createElement("div");
-  row.className = "chips";
-  visible.forEach(function (name) {
-    const chip = document.createElement("span");
-    chip.className = "chip";
-    const dot = document.createElement("i");
-    dot.style.background = severityColor(name);
-    chip.append(dot, document.createTextNode(labelName(name) + " " + counts[name]));
-    row.appendChild(chip);
-  });
-  parent.appendChild(row);
 }
 
 function renderTable(summary) {
@@ -422,15 +544,23 @@ function renderTable(summary) {
   body.replaceChildren();
   componentButtons = new Map();
   const order = summary.severity_open.map(function (item) { return item.severity; });
-  summary.components.forEach(function (row) {
+  summary.components.forEach(function (row, index) {
     const tr = document.createElement("tr");
-    watchTip(tr, function () {
+    tr.addEventListener("click", function () {
+      issueComponent = row.component;
+      renderTable(summary);
+      renderIssues();
+      document.getElementById("issue-close").focus();
+    });
+    const detail = function () {
       const lines = [componentName(row.component)];
       if (row.open !== null && row.open !== undefined) lines.push(splitLine("Open", row.open, row.open_by_severity, order));
+      if (row.linked_pr_open !== null && row.linked_pr_open !== undefined) lines.push("Linked PR " + formatCount(row.linked_pr_open));
       lines.push(splitLine("New", row.new, row.new_by_severity, order));
       lines.push(splitLine("Fixed", row.fixed, row.fixed_by_severity, order));
       return lines;
-    });
+    };
+    watchTip(tr, detail);
     const name = document.createElement("td");
     name.className = "comp";
     const swatch = document.createElement("i");
@@ -442,24 +572,30 @@ function renderTable(summary) {
     button.textContent = componentName(row.component);
     button.title = "Show " + componentName(row.component) + " issues";
     button.setAttribute("aria-label", "Show " + componentName(row.component) + " issues");
-    button.addEventListener("click", function () {
-      issueComponent = row.component;
-      renderTable(summary);
-      renderIssues();
-      document.getElementById("issue-close").focus();
-    });
+    const description = document.createElement("span");
+    description.id = "component-detail-" + index;
+    description.className = "sr-only";
+    description.textContent = detail().slice(1).join(". ");
+    button.setAttribute("aria-describedby", description.id);
+    watchTip(button, detail);
     componentButtons.set(row.component, button);
-    name.append(swatch, button);
+    name.append(swatch, button, description);
     tr.appendChild(name);
     const open = document.createElement("td");
     open.className = "num";
+    open.setAttribute("data-label", "Open");
     open.textContent = formatCount(row.open);
     tr.appendChild(open);
-    [["new", row.new, row.new_by_severity], ["fixed", row.fixed, row.fixed_by_severity]].forEach(function (part) {
+    const linked = document.createElement("td");
+    linked.className = "num";
+    linked.setAttribute("data-label", "Linked PR");
+    linked.textContent = formatCount(row.linked_pr_open);
+    tr.appendChild(linked);
+    [["new", row.new], ["fixed", row.fixed]].forEach(function (part) {
       const td = document.createElement("td");
       td.className = "num";
+      td.setAttribute("data-label", part[0] === "new" ? "New" : "Fixed");
       td.textContent = formatCount(part[1]);
-      chips(td, part[2], order);
       tr.appendChild(td);
     });
     if (issueComponent === row.component) tr.classList.add("is-selected");
@@ -485,23 +621,30 @@ function issueAnchor(text, url) {
 function renderIssues() {
   const summary = currentSummary;
   const panel = document.getElementById("issue-panel");
+  // A data refresh can close the drawer without a click, so focus must leave its hidden controls.
+  const wasOpen = !panel.hidden;
   if (!summary || !summary.initialized) {
     panel.hidden = true;
-    document.body.classList.remove("drawer-open");
+    document.getElementById("issue-backdrop").hidden = true;
+    document.getElementById("main").inert = false;
     document.getElementById("issues").replaceChildren();
+    if (wasOpen) repoSelect.focus();
     return;
   }
   const known = summary.components.some(function (row) { return row.component === issueComponent; });
-  if (!known && issueComponent !== "") {
+  const missingSelectedComponent = !known && issueComponent !== "";
+  if (missingSelectedComponent) {
     issueComponent = "";
     renderTable(summary);
   }
   const open = issueComponent !== "";
   panel.hidden = !open;
-  document.body.classList.toggle("drawer-open", open);
+  document.getElementById("issue-backdrop").hidden = !open;
+  document.getElementById("main").inert = open;
   const body = document.getElementById("issues");
   if (!open) {
     body.replaceChildren();
+    if (wasOpen && missingSelectedComponent) repoSelect.focus();
     return;
   }
   document.getElementById("issue-name").textContent = labelName(issueComponent);
@@ -522,6 +665,11 @@ function renderIssues() {
     const title = document.createElement("td");
     title.className = "title";
     title.appendChild(issueAnchor(issue.title, issue.url));
+    const severity = document.createElement("span");
+    severity.className = "issue-severity";
+    severity.style.borderLeftColor = severityColor(issue.severity);
+    severity.textContent = issue.severity ? labelName(issue.severity) : "No severity";
+    title.appendChild(severity);
     tr.append(number, title);
     body.appendChild(tr);
   });
@@ -548,18 +696,24 @@ function chartItem(node, label, lines) {
   node.setAttribute("tabindex", "0");
   node.setAttribute("role", "img");
   node.setAttribute("aria-label", label);
-  const title = svgNode("title");
-  title.textContent = label;
-  node.appendChild(title);
   watchTip(node, function () { return lines; });
   return node;
 }
 
-function chartFrame(target, weeks, height, top, bottom, max) {
+function chartFrame(target, weeks, height, top, bottom, max, showLabels) {
   const root = document.getElementById(target);
   root.replaceChildren();
-  const width = Math.max(480, 96 + Math.max(0, weeks.length - 1) * 64);
-  const svg = svgNode("svg", { width: width, height: height, viewBox: "0 0 " + width + " " + height,
+  const width = Math.max(220, Math.floor(root.clientWidth || window.innerWidth - 48));
+  const left = 48;
+  const span = width - left - 16;
+  const step = weeks.length > 1 ? span / (weeks.length - 1) : span;
+  const x = function (index) { return weeks.length > 1 ? left + index * step : left + span / 2; };
+  const labelEvery = Math.max(1, Math.ceil(44 / step));
+  const showWeekLabel = function (index) {
+    return index === 0 || index === weeks.length - 1 ||
+      index % labelEvery === 0 && (weeks.length - 1 - index) * step >= 44;
+  };
+  const svg = svgNode("svg", { width: "100%", height: height, viewBox: "0 0 " + width + " " + height,
     "aria-label": target === "new-chart" ? "Weekly new and fixed bugs" : "Open bugs by severity over time" });
   root.appendChild(svg);
   const plotHeight = bottom - top;
@@ -569,29 +723,53 @@ function chartFrame(target, weeks, height, top, bottom, max) {
     svg.appendChild(svgNode("line", { x1: 42, x2: width - 16, y1: y, y2: y, stroke: "#e9dfd9" }));
     svgText(svg, 34, y + 4, formatCount(value), { "text-anchor": "end" });
   });
-  weeks.forEach(function (week, index) {
-    svgText(svg, 48 + index * 64, height - 10, week.week_start.slice(5), { "text-anchor": "middle" });
-  });
-  return { svg: svg, width: width, x: function (index) { return 48 + index * 64; },
+  if (showLabels !== false) {
+    weeks.forEach(function (week, index) {
+      if (showWeekLabel(index)) svgText(svg, x(index), height - 10, week.week_start.slice(5), { "text-anchor": "middle" });
+    });
+  }
+  return { svg: svg, width: width, step: step, x: x, showWeekLabel: showWeekLabel,
     y: function (value) { return bottom - value / max * plotHeight; } };
 }
 
-function addLineSegment(svg, previous, current, color, width, label, lines, opacity, dash) {
-  const segment = svgNode("line", { x1: previous.x, y1: previous.y, x2: current.x, y2: current.y,
-    stroke: color, "stroke-width": 9, "stroke-opacity": 0.001 });
-  chartItem(segment, label, lines);
-  svg.appendChild(segment);
+function addLineSegment(svg, previous, current, color, width, opacity) {
   const visible = svgNode("line", { x1: previous.x, y1: previous.y, x2: current.x, y2: current.y,
     stroke: color, "stroke-width": width, "stroke-opacity": opacity || 1, "pointer-events": "none" });
-  if (dash) visible.setAttribute("stroke-dasharray", dash);
   svg.appendChild(visible);
 }
 
-function addPoint(svg, x, y, color, label, lines, emphasized) {
-  const point = svgNode("circle", { cx: x, cy: y, r: emphasized ? 5 : 4,
-    fill: color, stroke: "#fffdfb", "stroke-width": 1.5 });
-  chartItem(point, label, lines);
-  svg.appendChild(point);
+function addWeekHoverZones(chart, weeks, top, bottom, weekLines) {
+  const guide = svgNode("line", { "data-guide": "week", x1: 0, x2: 0, y1: top, y2: bottom,
+    stroke: "#706779", "stroke-width": 1.5,
+    visibility: "hidden", "pointer-events": "none" });
+  chart.svg.appendChild(guide);
+  weeks.forEach(function (week, index) {
+    const x = chart.x(index);
+    const left = index === 0 ? 42 : (chart.x(index - 1) + x) / 2;
+    const right = index === weeks.length - 1 ? chart.width - 16 : (x + chart.x(index + 1)) / 2;
+    const lines = weekLines(week);
+    // One transparent week area handles the shared tooltip, even when a line has no point at that date.
+    const zone = svgNode("rect", { "data-week": week.week_start, "data-x": x,
+      x: left, y: top, width: right - left, height: bottom - top,
+      fill: "transparent", "pointer-events": "all", tabindex: 0, role: "img",
+      "aria-label": lines.join(", ") });
+    function enter(event) {
+      guide.setAttribute("x1", x);
+      guide.setAttribute("x2", x);
+      guide.setAttribute("visibility", "visible");
+      showTip(event, lines);
+    }
+    function leave() {
+      guide.setAttribute("visibility", "hidden");
+      hideTip();
+    }
+    zone.addEventListener("mouseenter", enter);
+    zone.addEventListener("mousemove", moveTip);
+    zone.addEventListener("mouseleave", leave);
+    zone.addEventListener("focus", enter);
+    zone.addEventListener("blur", leave);
+    chart.svg.appendChild(zone);
+  });
 }
 
 function addKey(target, entries) {
@@ -614,93 +792,266 @@ function addKey(target, entries) {
   });
 }
 
+function movementWeekLines(week, names) {
+  return [weekRange(week.week_start), ...[
+    ["New", week.new_total, week.new_by_primary_component],
+    ["Fixed", week.fixed_total, week.fixed_by_primary_component],
+  ].map(function (series) {
+    const parts = names.filter(function (name) { return (series[2] || {})[name] > 0; })
+      .map(function (name) { return componentName(name) + " " + formatCount(series[2][name]); });
+    return series[0] + " " + formatCount(series[1]) + (parts.length ? " · " + parts.join(", ") : "");
+  })];
+}
+
+function movementChart(weeks, maximum, ordered) {
+  const root = document.getElementById("new-chart");
+  root.replaceChildren();
+  const width = Math.max(Math.floor(root.clientWidth || window.innerWidth - 48), 64 + weeks.length * 66);
+  const left = 48;
+  const right = 16;
+  const step = (width - left - right) / weeks.length;
+  const x = function (index) { return left + step * (index + 0.5); };
+  const bottom = 146;
+  const top = 24;
+  const y = function (count) { return bottom - count / maximum * (bottom - top); };
+  const svg = svgNode("svg", { width: width, height: 184, viewBox: "0 0 " + width + " 184",
+    "aria-label": "Weekly new and fixed bugs" });
+  root.appendChild(svg);
+  [0, Math.ceil(maximum / 2), maximum].forEach(function (count) {
+    const lineY = y(count);
+    svg.appendChild(svgNode("line", { x1: 42, x2: width - right, y1: lineY, y2: lineY, stroke: "#e9dfd9" }));
+    svgText(svg, 34, lineY + 4, formatCount(count), { "text-anchor": "end" });
+  });
+  const barWidth = Math.min(21, step * 0.31);
+  weeks.forEach(function (week, index) {
+    [["new_total", "New", "#624582", -1], ["fixed_total", "Fixed", "#bf6845", 1]].forEach(function (series) {
+      const count = Number.isFinite(week[series[0]]) ? week[series[0]] : 0;
+      const bar = svgNode("rect", { x: x(index) + (series[3] < 0 ? -barWidth - 2 : 2),
+        y: y(count), width: barWidth, height: bottom - y(count), rx: 2, fill: series[2],
+        "data-series": series[1].toLowerCase() });
+      // The shared week zone supplies one keyboard and tooltip target for both bars.
+      svg.appendChild(bar);
+    });
+    svgText(svg, x(index), 174, week.week_start.slice(5), { "text-anchor": "middle" });
+  });
+  const chart = { svg: svg, width: width, step: step, x: x, y: y,
+    showWeekLabel: function () { return true; } };
+  addWeekHoverZones(chart, weeks, top, bottom, function (week) { return movementWeekLines(week, ordered); });
+  return chart;
+}
+
 function renderMovement(summary) {
-  const weeks = summary.weeks || [];
+  const allWeeks = summary.weeks || [];
+  const weeks = visibleMovementWeeks(allWeeks, movementFullHistory, window.innerWidth);
   const note = document.getElementById("movement-note");
   const root = document.getElementById("new-chart");
+  const barsRoot = document.getElementById("component-chart");
+  const componentTitle = document.getElementById("component-title");
+  const history = document.getElementById("movement-history");
+  history.setAttribute("aria-expanded", movementFullHistory ? "true" : "false");
+  history.textContent = movementFullHistory ? "Recent weeks" : "Full history";
+  history.hidden = allWeeks.length <= (window.innerWidth <= 720 ? 4 : 8);
+  const mix = document.getElementById("component-mix-toggle");
+  mix.setAttribute("aria-expanded", componentMixExpanded ? "true" : "false");
+  document.getElementById("component-mix").hidden = !componentMixExpanded;
+  const twoWeeks = allWeeks.slice(-2);
+  const twoWeekSummary = document.getElementById("movement-summary");
+  const completeWeeks = twoWeeks.length === 2 && twoWeeks.every(function (week) {
+    return Number.isFinite(week.new_total) && Number.isFinite(week.fixed_total);
+  });
+  twoWeekSummary.hidden = !completeWeeks;
+  twoWeekSummary.textContent = "";
+  if (completeWeeks) {
+    const incoming = twoWeeks.reduce(function (sum, week) { return sum + week.new_total; }, 0);
+    const resolved = twoWeeks.reduce(function (sum, week) { return sum + week.fixed_total; }, 0);
+    const flow = signedNetFlow(incoming, resolved);
+    twoWeekSummary.textContent = flow === null ? "" : "Last 2 weeks · New " + formatCount(incoming)
+      + " · Fixed " + formatCount(resolved) + " · " + flow + " net flow";
+  }
   addKey("movement-key", [["New", "#624582"], ["Fixed", "#bf6845"]]);
   if (weeks.length === 0 || weeks.every(function (week) { return !week.new_total && !week.fixed_total; })) {
+    // Known zero event rows describe a quiet period; absent or unknown rows still need a sync.
+    const quietPeriod = weeks.length > 0 && weeks.every(function (week) {
+      return week.new_total === 0 && week.fixed_total === 0;
+    });
+    mix.hidden = true;
+    document.getElementById("component-mix").hidden = true;
     root.replaceChildren();
+    barsRoot.replaceChildren();
+    componentTitle.hidden = true;
     addKey("component-key", []);
     const empty = document.createElement("p");
     empty.className = "chart-empty";
-    empty.textContent = "No movement data for this range";
+    empty.textContent = quietPeriod ? "No new or fixed bugs recorded for this range" : "No movement data for this range";
     root.appendChild(empty);
-    note.textContent = "New and fixed counts appear after issue events are synced.";
+    note.textContent = quietPeriod ? "Recorded weeks in this range had no new or fixed bugs."
+      : "New and fixed counts appear after issue events are synced.";
     return;
   }
-  note.textContent = "Weekly totals count each issue once. Bars use its primary component; chart marks are informational.";
+
+  mix.hidden = false;
+  componentTitle.hidden = false;
+  note.textContent = "Weekly totals count each issue once. Net flow is new minus fixed, not a change in open snapshots. Component mix uses primary components.";
   const maximum = Math.max(1, ...weeks.map(function (week) { return Math.max(week.new_total, week.fixed_total); }));
-  const chart = chartFrame("new-chart", weeks, 274, 22, 142, maximum);
   const names = Array.from(new Set(weeks.flatMap(function (week) {
     return Object.keys(week.new_by_primary_component || {}).concat(Object.keys(week.fixed_by_primary_component || {}));
   }))).sort();
   const ordered = summary.components.map(function (row) { return row.component; }).filter(function (name) { return names.includes(name); });
   names.forEach(function (name) { if (!ordered.includes(name)) ordered.push(name); });
   addKey("component-key", ordered.map(function (name) { return [componentName(name), componentColor(name)]; }));
-  [["new_total", "#624582", "New"], ["fixed_total", "#bf6845", "Fixed"]].forEach(function (series) {
-    let previous = null;
-    weeks.forEach(function (week, index) {
-      const count = week[series[0]] || 0;
-      const current = { x: chart.x(index), y: chart.y(count) };
-      const label = week.week_start + " " + series[2] + " " + formatCount(count);
-      if (previous) addLineSegment(chart.svg, previous, current, series[1], 2.5,
-        previous.week + " to " + week.week_start + " " + series[2] + " " + formatCount(previous.count) + " to " + formatCount(count),
-        [previous.week + " to " + week.week_start, series[2] + " " + formatCount(previous.count) + " to " + formatCount(count)]);
-      addPoint(chart.svg, current.x, current.y, series[1], label, [week.week_start, series[2] + " " + formatCount(count)], true);
-      previous = { x: current.x, y: current.y, week: week.week_start, count: count };
-    });
-  });
-  svgText(chart.svg, 48, 161, "Primary component mix", { "font-size": 10 });
-  const barBase = 238;
+  const chart = movementChart(weeks, maximum, ordered);
+
+  barsRoot.replaceChildren();
+  const bars = svgNode("svg", { width: "100%", height: 110, viewBox: "0 0 " + chart.width + " 110",
+    "aria-label": "Weekly primary component mix" });
+  barsRoot.appendChild(bars);
+  const barBase = 76;
+  const barWidth = Math.min(16, Math.max(2, chart.step * 0.32));
+  const barGap = Math.min(4, Math.max(1, chart.step * 0.12));
+  bars.appendChild(svgNode("line", { x1: 42, x2: chart.width - 16, y1: barBase, y2: barBase, stroke: "#e9dfd9" }));
   weeks.forEach(function (week, index) {
-    [["new_by_primary_component", -19, "New"], ["fixed_by_primary_component", 3, "Fixed"]].forEach(function (series) {
+    [["new_by_primary_component", "New", -1], ["fixed_by_primary_component", "Fixed", 1]].forEach(function (series) {
       const counts = week[series[0]] || {};
       let offset = 0;
       ordered.forEach(function (name) {
         const count = counts[name] || 0;
         if (count <= 0) return;
         const barHeight = count / maximum * 55;
-        const rect = svgNode("rect", { x: chart.x(index) + series[1], y: barBase - offset - barHeight,
-          width: 16, height: barHeight, rx: 1, fill: componentColor(name) });
-        const label = week.week_start + " " + series[2] + " " + componentName(name) + " " + formatCount(count);
-        chartItem(rect, label, [week.week_start, series[2] + " · " + componentName(name), formatCount(count)]);
-        chart.svg.appendChild(rect);
+        const barX = chart.x(index) + (series[2] < 0 ? -barGap / 2 - barWidth : barGap / 2);
+        const rect = svgNode("rect", { x: barX, y: barBase - offset - barHeight,
+          width: barWidth, height: barHeight, rx: 1, fill: componentColor(name) });
+        const label = weekRange(week.week_start) + " " + series[1] + " " + componentName(name) + " " + formatCount(count);
+        chartItem(rect, label, movementWeekLines(week, ordered));
+        bars.appendChild(rect);
         offset += barHeight;
       });
     });
+    if (chart.showWeekLabel(index)) svgText(bars, chart.x(index), 102, week.week_start.slice(5), { "text-anchor": "middle" });
   });
 }
 
+function severityCount(week, item) {
+  return item.unlabeled ? (week.without_severity || 0) : (week.open_by_severity[item.name] || 0);
+}
+
+function severityWeekLines(week, series) {
+  return [weekRange(week.week_start) + (week.estimated ? " (estimated)" : ""),
+    ...series.slice().sort(function (first, second) {
+      return severityCount(week, second) - severityCount(week, first);
+    }).map(function (item) { return labelName(item.name) + " " + formatCount(severityCount(week, item)); })];
+}
+
+function renderCurrentSeverity(summary) {
+  const cards = document.getElementById("severity-cards");
+  const mix = document.getElementById("severity-mix");
+  const context = document.getElementById("severity-context");
+  const totalLabel = document.getElementById("severity-total");
+  const current = (summary.severity_weeks || []).find(function (week) {
+    return week.week_start === summary.week_start;
+  });
+  // A present but unclassified current row cannot support a complete mix or a denominator.
+  let complete = !!current && current.open_by_severity !== null && current.open_by_severity !== undefined
+    && current.without_severity !== null && current.without_severity !== undefined
+    && Number.isFinite(current.without_severity)
+    && summary.severity_open.every(function (item) { return Number.isFinite(item.open); });
+  if (complete && summary.severity_open.some(function (item) {
+    return (current.open_by_severity[item.severity] || 0) !== item.open;
+  })) {
+    // Saved snapshot labels can lag live labels; mixing their counts would invent a current total.
+    complete = false;
+  }
+  // Live issue labels can differ from the saved weekly snapshot, so current named counts use severity_open.
+  const entries = summary.severity_open.map(function (item) { return { name: item.severity, count: item.open }; });
+  if (complete) entries.push({ name: "No severity", count: current.without_severity });
+  const total = complete ? entries.reduce(function (sum, item) { return sum + item.count; }, 0) : null;
+  context.textContent = "All severities for selected repos"
+    + (summary.severity && summary.severity !== "all" ? " · " + labelName(summary.severity) + " selected" : "")
+    + (complete ? "" : ". Complete current mix unavailable until a current-week sync. Named counts are shown where known.");
+  totalLabel.textContent = complete ? formatCount(total) + " open bugs" : "";
+  mix.replaceChildren();
+  mix.hidden = !complete || total === 0;
+  cards.replaceChildren();
+  entries.forEach(function (item) {
+    if (complete && total > 0) {
+      const segment = document.createElement("span");
+      segment.style.width = item.count / total * 100 + "%";
+      segment.style.background = severityColor(item.name);
+      segment.setAttribute("aria-label", labelName(item.name) + " " + formatCount(item.count));
+      mix.appendChild(segment);
+    }
+    const card = document.createElement("div");
+    // Severity names can be namespaced (for example severity/major) in live summaries.
+    const severityName = labelName(item.name).toLowerCase();
+    card.className = "sev" + (severityName === "major" || severityName === "critical" ? " is-" + severityName : "")
+      + (summary.severity === item.name ? " is-selected" : "");
+    const mark = document.createElement("div");
+    mark.className = "mark";
+    mark.style.background = severityColor(item.name);
+    const value = document.createElement("b");
+    value.textContent = formatCount(item.count);
+    const label = document.createElement("span");
+    label.textContent = labelName(item.name);
+    card.append(mark, value, label);
+    cards.appendChild(card);
+  });
+  mix.setAttribute("aria-label", complete ? "Current severity mix, " + formatCount(total) + " open bugs"
+    : "Current severity mix unavailable");
+}
+
+function renderPrimaryComponents(summary) {
+  const insight = document.getElementById("primary-components");
+  const current = (summary.weeks || []).find(function (week) { return week.week_start === summary.week_start; });
+  const leaders = Object.entries((current && current.new_by_primary_component) || {})
+    .filter(function (entry) { return Number.isFinite(entry[1]) && entry[1] > 0; })
+    .sort(function (first, second) { return second[1] - first[1] || first[0].localeCompare(second[0]); })
+    .slice(0, 2);
+  insight.hidden = leaders.length === 0;
+  insight.textContent = "";
+  if (leaders.length === 0) return;
+  const count = leaders.reduce(function (sum, entry) { return sum + entry[1]; }, 0);
+  const names = leaders.map(function (entry) { return componentName(entry[0]) + " " + formatCount(entry[1]); });
+  insight.textContent = (leaders.length === 2 ? "Top primary components" : "Top primary component")
+    + " for new bugs: " + names.join(" and ")
+    + (Number.isFinite(current.new_total) ? " · " + formatCount(count) + " of " + formatCount(current.new_total) + " new" : "");
+}
+
 function renderSeverity(summary) {
+  renderCurrentSeverity(summary);
+  renderPrimaryComponents(summary);
+  const history = document.getElementById("severity-history");
+  history.setAttribute("aria-expanded", severityHistoryExpanded ? "true" : "false");
+  document.getElementById("severity-history-content").hidden = !severityHistoryExpanded;
   const weeks = summary.severity_weeks || [];
   const root = document.getElementById("severity-chart");
   const note = document.getElementById("severity-note");
   const names = summary.severity_open.map(function (item) { return item.severity; });
   const showUnlabeled = weeks.some(function (week) { return week.open_by_severity !== null && (week.without_severity || 0) > 0; });
   const series = names.map(function (name) { return { name: name, color: severityColor(name) }; });
-  if (showUnlabeled) series.push({ name: "No severity", color: "#958b87", unlabeled: true });
-  addKey("severity-key", series.map(function (item, index) { return [labelName(item.name), item.color, severityDashPatterns[index % severityDashPatterns.length]]; }));
+  if (showUnlabeled) series.push({ name: "No severity", color: severityColor("No severity"), unlabeled: true });
+  addKey("severity-key", series.map(function (item) { return [labelName(item.name), item.color, ""]; }));
   const available = weeks.filter(function (week) { return week.open_by_severity !== null; });
   if (available.length === 0 || series.length === 0) {
     root.replaceChildren();
     const empty = document.createElement("p");
     empty.className = "chart-empty";
-    empty.textContent = "No snapshot data for this range";
+    empty.textContent = "No open issue history for this range";
     root.appendChild(empty);
-    // Legacy snapshots have no saved severity, so their history cannot be reconstructed.
     const range = weeks.length === 0 ? "the selected range" : weeks.length === 1
       ? weeks[0].week_start : weeks[0].week_start + " to " + weeks[weeks.length - 1].week_start;
-    note.textContent = "No classified snapshots for " + range + "; history begins with newly recorded snapshots after init or sync.";
+    note.textContent = "No complete scan or classified snapshot for " + range + ".";
     return;
   }
   const missingWeeks = weeks.filter(function (week) { return week.open_by_severity === null; }).map(function (week) { return week.week_start; });
-  note.textContent = missingWeeks.length ? "No snapshot for " + missingWeeks.join(", ") + "; lines pause across missing weeks." : "Weekly open bug snapshots.";
+  const estimated = available.some(function (week) { return week.estimated; });
+  const notes = [];
+  if (estimated) notes.push("Past weeks are estimates from issue creation and latest closure times with current labels; reopenings and label changes may differ.");
+  if (missingWeeks.length) notes.push("No complete data for " + missingWeeks.join(", ") + "; lines pause across missing weeks.");
+  note.textContent = notes.length ? notes.join(" ") : "Weekly open bug snapshots.";
   const maximum = Math.max(1, ...available.flatMap(function (week) {
-    return series.map(function (item) { return item.unlabeled ? (week.without_severity || 0) : (week.open_by_severity[item.name] || 0); });
+    return series.map(function (item) { return severityCount(week, item); });
   }));
   const chart = chartFrame("severity-chart", weeks, 238, 22, 190, maximum);
-  series.forEach(function (item, seriesIndex) {
+  series.forEach(function (item) {
     const selected = summary.severity === "all" || summary.severity === item.name;
     let previous = null;
     weeks.forEach(function (week, index) {
@@ -709,17 +1060,15 @@ function renderSeverity(summary) {
         previous = null;
         return;
       }
-      const count = item.unlabeled ? (week.without_severity || 0) : (week.open_by_severity[item.name] || 0);
+      const count = severityCount(week, item);
       const current = { x: chart.x(index), y: chart.y(count) };
-      const label = week.week_start + " " + item.name + " " + formatCount(count);
       if (previous) addLineSegment(chart.svg, previous, current, item.color, selected ? 2.7 : 1.5,
-        previous.week + " to " + week.week_start + " " + item.name + " " + formatCount(previous.count) + " to " + formatCount(count),
-        [previous.week + " to " + week.week_start, labelName(item.name) + " " + formatCount(previous.count) + " to " + formatCount(count)],
-        selected ? 1 : 0.35, severityDashPatterns[seriesIndex % severityDashPatterns.length]);
-      addPoint(chart.svg, current.x, current.y, item.color, label,
-        [week.week_start, labelName(item.name) + " " + formatCount(count)], selected);
-      previous = { x: current.x, y: current.y, week: week.week_start, count: count };
+        selected ? 1 : 0.35);
+      previous = current;
     });
+  });
+  addWeekHoverZones(chart, weeks, 22, 190, function (week) {
+    return week.open_by_severity === null ? [weekRange(week.week_start), "No snapshot"] : severityWeekLines(week, series);
   });
 }
 
@@ -789,6 +1138,39 @@ async function load(repoChanged) {
 
 repoSelect.addEventListener("change", function () { load(true); });
 severitySelect.addEventListener("change", function () { return load(false); });
+document.getElementById("movement-history").addEventListener("click", function () {
+  movementFullHistory = !movementFullHistory;
+  if (currentSummary) {
+    renderMovement(currentSummary);
+    if (movementFullHistory) {
+      const scroller = document.getElementById("movement-scroll");
+      scroller.scrollLeft = scroller.scrollWidth;
+      if (componentMixExpanded) {
+        const mixScroller = document.getElementById("component-mix");
+        mixScroller.scrollLeft = mixScroller.scrollWidth;
+      }
+    }
+  }
+});
+document.getElementById("component-mix-toggle").addEventListener("click", function () {
+  componentMixExpanded = !componentMixExpanded;
+  if (currentSummary) {
+    renderMovement(currentSummary);
+    if (componentMixExpanded) {
+      const scroller = document.getElementById("component-mix");
+      scroller.scrollLeft = scroller.scrollWidth;
+    }
+  }
+});
+document.getElementById("severity-history").addEventListener("click", function () {
+  severityHistoryExpanded = !severityHistoryExpanded;
+  if (currentSummary) renderSeverity(currentSummary);
+});
+window.addEventListener("resize", function () {
+  if (!currentSummary || !currentSummary.initialized) return;
+  renderMovement(currentSummary);
+  renderSeverity(currentSummary);
+});
 document.getElementById("issue-set").addEventListener("change", function () {
   if (currentSummary) renderIssues();
 });
@@ -804,9 +1186,26 @@ function closeIssues() {
   if (button) button.focus();
 }
 document.getElementById("issue-close").addEventListener("click", closeIssues);
+document.getElementById("issue-backdrop").addEventListener("click", closeIssues);
 document.addEventListener("keydown", function (event) {
-  if (event.key !== "Escape" || !issueComponent) return;
-  closeIssues();
+  const panel = document.getElementById("issue-panel");
+  if (!issueComponent || panel.hidden) return;
+  if (event.key === "Escape") {
+    closeIssues();
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const focusable = Array.from(panel.querySelectorAll("button:not([disabled]), select:not([disabled]), a[href]"));
+  if (focusable.length === 0) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && (document.activeElement === first || !focusable.includes(document.activeElement))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (document.activeElement === last || !focusable.includes(document.activeElement))) {
+    event.preventDefault();
+    first.focus();
+  }
 });
 load();
 </script>

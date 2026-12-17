@@ -12,6 +12,7 @@ type StoredEvent struct {
 	WeekStart string
 	Number    int
 	Kind      string
+	Labels    []string
 }
 
 // StoredSnapshot is one open-issue number recorded for a week.
@@ -19,6 +20,7 @@ type StoredSnapshot struct {
 	WeekStart string
 	Number    int
 	Severity  *string
+	LinkedPR  *bool
 }
 
 // StoredRows is the database contents Summarize reads. Map keys are repo names.
@@ -46,6 +48,7 @@ type SeverityOpen struct {
 type ComponentSummary struct {
 	Component       string         `json:"component"`
 	Open            *int           `json:"open"`
+	LinkedPROpen    *int           `json:"linked_pr_open"`
 	New             int            `json:"new"`
 	Fixed           int            `json:"fixed"`
 	OpenBySeverity  map[string]int `json:"open_by_severity"`
@@ -79,11 +82,13 @@ type WeekSummary struct {
 	FixedByPrimaryComponent map[string]int `json:"fixed_by_primary_component"`
 }
 
-// SeverityWeek is one week's saved open-issue severity distribution. Nil counts mean unavailable data.
+// SeverityWeek is one week's open-issue severity distribution. Estimated weeks
+// use issue timestamps and current labels; nil counts mean unavailable data.
 type SeverityWeek struct {
 	WeekStart       string         `json:"week_start"`
 	OpenBySeverity  map[string]int `json:"open_by_severity"`
 	WithoutSeverity *int           `json:"without_severity"`
+	Estimated       bool           `json:"estimated"`
 }
 
 // Summary is the JSON body served when at least one selected repo is initialized.
@@ -97,6 +102,8 @@ type Summary struct {
 	ExistingOpen     *int               `json:"existing_open"`
 	NewThisWeek      int                `json:"new_this_week"`
 	FixedThisWeek    int                `json:"fixed_this_week"`
+	NewBySeverity    map[string]int     `json:"new_by_severity"`
+	FixedBySeverity  map[string]int     `json:"fixed_by_severity"`
 	SeverityOpen     []SeverityOpen     `json:"severity_open"`
 	Components       []ComponentSummary `json:"components"`
 	Weeks            []WeekSummary      `json:"weeks"`
@@ -152,6 +159,27 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 		}
 		snapshots[repo.Name] = found
 	}
+	linkedKnown := openKnown
+	linkedByRepo := map[string]map[int]bool{}
+	for _, repo := range selected.initialized {
+		stats, ok := findStats(rows.Stats[repo.Name], current.Key)
+		if !ok || !stats.LinkedPRRecorded {
+			// Snapshots saved before linked PR collection have no reliable zero count.
+			linkedKnown = false
+			continue
+		}
+		linkedByRepo[repo.Name] = map[int]bool{}
+		for _, snap := range rows.Snapshots[repo.Name] {
+			if snap.WeekStart != current.Key {
+				continue
+			}
+			if snap.LinkedPR == nil {
+				// A completed snapshot promises a value for every open issue.
+				return Summary{}, fmt.Errorf("repo %s week %s snapshot issue %d has no saved linked PR flag", repo.Name, current.Key, snap.Number)
+			}
+			linkedByRepo[repo.Name][snap.Number] = *snap.LinkedPR
+		}
+	}
 
 	summary := Summary{
 		Initialized:      true,
@@ -160,6 +188,8 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 		WeekStart:        current.Key,
 		ReposNeedingInit: selected.needing,
 		Repos:            selected.repos,
+		NewBySeverity:    zeroCounts(selected.severities),
+		FixedBySeverity:  zeroCounts(selected.severities),
 		SeverityOpen:     make([]SeverityOpen, 0, len(selected.severities)),
 		Components:       make([]ComponentSummary, 0, len(selected.components)),
 		Weeks:            []WeekSummary{},
@@ -168,6 +198,7 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 
 	severityCounts := map[string]int{}
 	componentOpen := map[string]int{}
+	componentLinked := map[string]int{}
 	openBySeverity := map[string]map[string]int{}
 	list := &listBuilder{}
 	for _, name := range selected.components {
@@ -186,6 +217,9 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 					list.record(repo, issue, selected, "open")
 					for _, component := range componentNames(issue, repo, selected.components) {
 						componentOpen[component]++
+						if linkedKnown && linkedByRepo[repo.Name][issue.Number] {
+							componentLinked[component]++
+						}
 						if severity != "" {
 							openBySeverity[component][severity]++
 						}
@@ -215,6 +249,10 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 		if openKnown {
 			value := componentOpen[name]
 			row.Open = &value
+		}
+		if linkedKnown {
+			value := componentLinked[name]
+			row.LinkedPROpen = &value
 		}
 		componentRows[name] = row
 		summary.Components = append(summary.Components, *row)
@@ -265,9 +303,31 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 				return Summary{}, err
 			}
 			stats, ok := statsByRepoWeek[repo.Name][week.Key]
-			if !ok || !stats.SeverityRecorded {
-				// Legacy and missing snapshots remain visible as chart gaps rather than zeroes.
+			if !ok {
+				// An unscanned week cannot support a complete historical estimate.
 				severityAvailable = false
+				continue
+			}
+			if !stats.SeverityRecorded {
+				if week.Key == current.Key || stats.ScannedAt == nil {
+					// The current week needs a real snapshot; incomplete past scans stay gaps.
+					severityAvailable = false
+					continue
+				}
+				// Past scans captured issues closed during the history window. Their
+				// creation and latest closure times give an approximate week-end open set.
+				severityWeek.Estimated = true
+				for _, issue := range rows.Issues[repo.Name] {
+					if !issue.CreatedAt.Before(week.End) || issue.ClosedAt != nil && issue.ClosedAt.Before(week.End) {
+						continue
+					}
+					severity := Severity(issue.Labels, repo.SeverityLabels)
+					if severity == "" {
+						withoutSeverity++
+					} else {
+						severityWeek.OpenBySeverity[canonical(severity, selected.severities)]++
+					}
+				}
 				continue
 			}
 			weekSnapshots := snapshotsByRepoWeek[repo.Name][week.Key]
@@ -295,6 +355,7 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 			severityWeek.WithoutSeverity = &withoutSeverity
 		} else {
 			severityWeek.OpenBySeverity = nil
+			severityWeek.Estimated = false
 		}
 		summary.Weeks = append(summary.Weeks, movement)
 		summary.SeverityWeeks = append(summary.SeverityWeeks, severityWeek)
@@ -307,34 +368,23 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 		summary.Components[i].FixedBySeverity = row.FixedBySeverity
 		summary.Components[i].OpenBySeverity = row.OpenBySeverity
 		summary.Components[i].Open = row.Open
+		summary.Components[i].LinkedPROpen = row.LinkedPROpen
 	}
-	summary.Components = orderComponents(visibleComponents(selected.initialized, summary.Components, summary.Weeks))
+	summary.Components = orderComponents(visibleComponents(selected.initialized, summary.Components))
 	summary.SeverityOpen = visibleSeverities(selected.initialized, selected.historicalSeverities, summary.SeverityOpen, summary.Components)
 	summary.Issues = list.ordered(summary.Components)
 	return summary, nil
 }
 
-func visibleComponents(repos []RepoConfig, rows []ComponentSummary, weeks []WeekSummary) []ComponentSummary {
+func visibleComponents(repos []RepoConfig, rows []ComponentSummary) []ComponentSummary {
 	configured := configuredNames(repos, func(repo RepoConfig) []string { return repo.ComponentLabels })
 	kept := []ComponentSummary{}
 	for _, row := range rows {
-		if _, ok := configured[strings.ToLower(row.Component)]; ok || componentHasCount(row, weeks) {
+		if _, ok := configured[strings.ToLower(row.Component)]; ok {
 			kept = append(kept, row)
 		}
 	}
 	return kept
-}
-
-func componentHasCount(row ComponentSummary, weeks []WeekSummary) bool {
-	if row.Open != nil && *row.Open > 0 || row.New > 0 || row.Fixed > 0 {
-		return true
-	}
-	for _, week := range weeks {
-		if week.NewByComponent[row.Component] > 0 || week.FixedByComponent[row.Component] > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 func visibleSeverities(repos []RepoConfig, historical map[string]struct{}, items []SeverityOpen, components []ComponentSummary) []SeverityOpen {
@@ -382,11 +432,17 @@ func addWeekEvents(week, current Week, repo RepoConfig, events []StoredEvent, is
 		if !ok {
 			return fmt.Errorf("repo %s week %s %s issue %d has no issue row", repo.Name, week.Key, event.Kind, event.Number)
 		}
-		severity := canonical(Severity(issue.Labels, repo.SeverityLabels), selected.severities)
+		// Legacy in-memory rows may have no saved labels; migrated database rows
+		// use the labels captured when this event was first observed.
+		classified := issue
+		if event.Labels != nil {
+			classified.Labels = event.Labels
+		}
+		severity := canonical(Severity(classified.Labels, repo.SeverityLabels), selected.severities)
 		if !severityMatches(severity, selected.severity) {
 			continue
 		}
-		names := componentNames(issue, repo, selected.components)
+		names := componentNames(classified, repo, selected.components)
 		primary := ""
 		if len(names) > 0 {
 			primary = names[0]
@@ -406,6 +462,9 @@ func addWeekEvents(week, current Week, repo RepoConfig, events []StoredEvent, is
 				continue
 			}
 			summary.NewThisWeek++
+			if severity != "" {
+				summary.NewBySeverity[severity]++
+			}
 			list.record(repo, issue, selected, "new")
 			for _, name := range names {
 				rows[name].New++
@@ -427,6 +486,9 @@ func addWeekEvents(week, current Week, repo RepoConfig, events []StoredEvent, is
 				continue
 			}
 			summary.FixedThisWeek++
+			if severity != "" {
+				summary.FixedBySeverity[severity]++
+			}
 			list.record(repo, issue, selected, "fixed")
 			for _, name := range names {
 				rows[name].Fixed++
@@ -477,6 +539,21 @@ func prepareSelection(cfg Config, repoFilter, severityFilter string, rows Stored
 	}
 	out.severities = uniqueNames(append(out.severities, savedNames...))
 	out.components = append(labelUnion(out.initialized, func(repo RepoConfig) []string { return repo.ComponentLabels }), observedNames(out.initialized, rows.Issues, "component")...)
+	var eventSeverities, eventComponents []string
+	for _, repo := range out.initialized {
+		for _, event := range rows.Events[repo.Name] {
+			if event.Labels == nil {
+				continue
+			}
+			if name := Severity(event.Labels, repo.SeverityLabels); name != "" {
+				eventSeverities = append(eventSeverities, name)
+				out.historicalSeverities[strings.ToLower(name)] = struct{}{}
+			}
+			eventComponents = append(eventComponents, Components(event.Labels, repo.ComponentLabels)...)
+		}
+	}
+	out.severities = uniqueNames(append(out.severities, eventSeverities...))
+	out.components = uniqueNames(append(out.components, eventComponents...))
 	severity, err := canonicalSeverity(severityFilter, out.severities)
 	if err != nil {
 		return selection{}, err
@@ -613,7 +690,17 @@ func indexIssues(issues map[string][]Issue) map[string]map[int]Issue {
 }
 
 func initWeek(repo RepoConfig, rows StoredRows, cfg Config) Week {
-	return WeekContaining(rows.Initialized[repo.Name], cfg.Location, cfg.Weekday)
+	first := WeekContaining(rows.Initialized[repo.Name], cfg.Location, cfg.Weekday)
+	for _, stats := range rows.Stats[repo.Name] {
+		if stats.WeekStart >= first.Key {
+			continue
+		}
+		start, err := time.ParseInLocation("2006-01-02", stats.WeekStart, cfg.Location)
+		if err == nil {
+			first = WeekContaining(start, cfg.Location, cfg.Weekday)
+		}
+	}
+	return first
 }
 
 func componentNames(issue Issue, repo RepoConfig, display []string) []string {

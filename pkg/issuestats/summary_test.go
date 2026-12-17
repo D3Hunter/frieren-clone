@@ -1,10 +1,39 @@
 package issuestats
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
 )
+
+func TestSummarizePriorityEventCountsUseSavedLabelsAndUniqueIssues(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	rows.Events["owner/a"][0].Labels = []string{"minor", "sql", "storage"}
+	rows.Events["owner/a"] = append(rows.Events["owner/a"], rows.Events["owner/a"][0])
+	summary, err := Summarize(cfg, "all", "all", now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		NewBySeverity   map[string]int `json:"new_by_severity"`
+		FixedBySeverity map[string]int `json:"fixed_by_severity"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if summary.NewThisWeek != 2 || summary.FixedThisWeek != 1 ||
+		got.NewBySeverity["minor"] != 1 || got.NewBySeverity["critical"] != 1 ||
+		got.NewBySeverity["major"] != 0 || got.FixedBySeverity["major"] != 1 {
+		t.Fatalf("headlines new=%d fixed=%d, severity new=%v fixed=%v",
+			summary.NewThisWeek, summary.FixedThisWeek, got.NewBySeverity, got.FixedBySeverity)
+	}
+}
 
 func TestSummarizeChartMovement(t *testing.T) {
 	t.Parallel()
@@ -108,6 +137,55 @@ func TestSummarizeSeverityWeeks(t *testing.T) {
 	last := empty.SeverityWeeks[len(empty.SeverityWeeks)-1]
 	if last.WeekStart != "2026-12-18" || last.OpenBySeverity == nil || sumCounts(last.OpenBySeverity) != 0 || last.WithoutSeverity == nil || *last.WithoutSeverity != 0 {
 		t.Fatalf("valid empty week = %+v", last)
+	}
+}
+
+func TestSummarizeEstimatesScannedSeverityHistory(t *testing.T) {
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	now := time.Date(2026, 12, 15, 15, 0, 0, 0, loc)
+	createdBefore := time.Date(2026, 11, 1, 12, 0, 0, 0, loc)
+	closedAfter := time.Date(2026, 12, 12, 12, 0, 0, 0, loc)
+	closedAtStart := time.Date(2026, 12, 4, 0, 0, 0, 0, loc)
+	closedInWeek := time.Date(2026, 12, 7, 12, 0, 0, 0, loc)
+	cfg := Config{Timezone: "Asia/Shanghai", WeekStart: "Friday", Weekday: time.Friday, Location: loc,
+		Repos: []RepoConfig{{Name: "owner/a", Query: "label:type/bug", SeverityLabels: []string{"minor", "major"}}}}
+	rows := StoredRows{
+		Issues: map[string][]Issue{"owner/a": {
+			{Number: 1, State: "open", CreatedAt: createdBefore, Labels: []string{"minor"}},
+			{Number: 2, State: "closed", CreatedAt: createdBefore, ClosedAt: &closedAfter, Labels: []string{"major"}},
+			{Number: 3, State: "closed", CreatedAt: time.Date(2026, 12, 6, 12, 0, 0, 0, loc), ClosedAt: &closedInWeek, Labels: []string{"minor"}},
+			{Number: 4, State: "open", CreatedAt: time.Date(2026, 12, 12, 12, 0, 0, 0, loc), Labels: []string{"major"}},
+			{Number: 5, State: "closed", CreatedAt: createdBefore, ClosedAt: &closedAtStart, Labels: []string{"minor"}},
+		}},
+		Stats: map[string][]WeekStats{"owner/a": {
+			{WeekStart: "2026-12-04", ScannedAt: &now},
+			{WeekStart: "2026-12-11", OpenCount: intPtr(2), SeverityRecorded: true},
+		}},
+		Snapshots: map[string][]StoredSnapshot{"owner/a": {
+			{WeekStart: "2026-12-11", Number: 1, Severity: stringPtr("minor")},
+			{WeekStart: "2026-12-11", Number: 4, Severity: stringPtr("major")},
+		}},
+		Initialized: map[string]time.Time{"owner/a": now},
+	}
+	got, err := Summarize(cfg, "all", "all", now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.SeverityWeeks) != 2 {
+		t.Fatalf("severity weeks = %+v", got.SeverityWeeks)
+	}
+	past := got.SeverityWeeks[0]
+	if !past.Estimated || past.OpenBySeverity["minor"] != 1 || past.OpenBySeverity["major"] != 1 || past.WithoutSeverity == nil || *past.WithoutSeverity != 0 {
+		t.Fatalf("estimated week = %+v", past)
+	}
+	current := got.SeverityWeeks[1]
+	if current.Estimated || current.OpenBySeverity["minor"] != 1 || current.OpenBySeverity["major"] != 1 {
+		t.Fatalf("saved snapshot = %+v", current)
+	}
+	rows.Stats["owner/a"][0].ScannedAt = nil
+	missing, err := Summarize(cfg, "all", "all", now, rows)
+	if err != nil || missing.SeverityWeeks[0].OpenBySeverity != nil {
+		t.Fatalf("unscanned week should remain a gap: %+v, %v", missing.SeverityWeeks[0], err)
 	}
 }
 
@@ -299,7 +377,7 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
-func TestSummarizeListsActualLabels(t *testing.T) {
+func TestSummarizeListsOnlyConfiguredComponents(t *testing.T) {
 	t.Parallel()
 	loc := time.UTC
 	now := time.Date(2026, 12, 11, 15, 0, 0, 0, loc)
@@ -308,7 +386,7 @@ func TestSummarizeListsActualLabels(t *testing.T) {
 		Repos: []RepoConfig{{
 			Name: "owner/a", Query: "label:type/bug",
 			SeverityLabels:  []string{"severity/minor"},
-			ComponentLabels: []string{"component/ddl"},
+			ComponentLabels: []string{"component/ddl", "sig/sql-infra"},
 		}},
 	}
 	rows := StoredRows{
@@ -316,13 +394,15 @@ func TestSummarizeListsActualLabels(t *testing.T) {
 			issue(1, "severity/minor", "component/ddl", "sig/sql-infra"),
 			issue(2, "severity/major", "component/parser"),
 			issue(3, "sig/sql-infra", "type/bug"),
+			issue(4, "component/test"),
 		}},
 		Snapshots: map[string][]StoredSnapshot{"owner/a": {
 			{WeekStart: "2026-12-11", Number: 1},
 			{WeekStart: "2026-12-11", Number: 2},
 			{WeekStart: "2026-12-11", Number: 3},
+			{WeekStart: "2026-12-11", Number: 4},
 		}},
-		Stats:       map[string][]WeekStats{"owner/a": {{WeekStart: "2026-12-11", OpenCount: intPtr(3)}}},
+		Stats:       map[string][]WeekStats{"owner/a": {{WeekStart: "2026-12-11", OpenCount: intPtr(4)}}},
 		Initialized: map[string]time.Time{"owner/a": now},
 	}
 	summary, err := Summarize(cfg, "all", "all", now, rows)
@@ -337,13 +417,15 @@ func TestSummarizeListsActualLabels(t *testing.T) {
 	if ddl.Open == nil || *ddl.Open != 1 {
 		t.Fatalf("ddl = %+v", ddl)
 	}
-	parser := componentRow(t, summary, "component/parser")
-	if parser.Open == nil || *parser.Open != 1 || parser.OpenBySeverity["severity/major"] != 1 {
-		t.Fatalf("parser = %+v", parser)
-	}
 	sig := componentRow(t, summary, "sig/sql-infra")
-	if sig.Open == nil || *sig.Open != 1 {
+	if sig.Open == nil || *sig.Open != 2 {
 		t.Fatalf("sig = %+v", sig)
+	}
+	if names := componentNamesOf(summary); !sameStrings(names, []string{"sig/sql-infra", "component/ddl"}) {
+		t.Fatalf("component rows = %v", names)
+	}
+	if summary.ExistingOpen == nil || *summary.ExistingOpen != 4 {
+		t.Fatalf("open total = %v", summary.ExistingOpen)
 	}
 }
 

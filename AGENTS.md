@@ -3,7 +3,6 @@
 ## Git Workflow
 
 - Make code changes locally and directly on `main`.
-- Commit and push those changes to `origin/main`.
 - Do not create a separate branch or worktree unless the user explicitly asks for one.
 
 Before changing Feishu bot command behavior, MCP integration, topic binding, or sender formatting,
