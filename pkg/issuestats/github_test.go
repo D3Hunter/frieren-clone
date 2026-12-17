@@ -41,6 +41,24 @@ func TestGitHub(t *testing.T) {
 			t.Fatalf("assignees = %+v", issues)
 		}
 	})
+	t.Run("missing and null assignees stay unknown", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			missing := issueJSON(1, "missing", nil)
+			null := issueJSON(2, "null", nil)
+			null["assignees"] = nil
+			writeJSON(w, map[string]any{"total_count": 2, "items": []any{missing, null}})
+		}))
+		defer server.Close()
+		client := testGitHubClient(t, server.URL, time.Now())
+		issues, err := client.SearchIssues(context.Background(), "repo:acme/widgets is:issue")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(issues) != 2 || issues[0].Assignees != nil || issues[1].Assignees != nil {
+			t.Fatalf("unknown assignees = %+v", issues)
+		}
+	})
 
 	t.Run("pages and drops pull requests", func(t *testing.T) {
 		t.Parallel()
@@ -242,6 +260,17 @@ func TestGitHub(t *testing.T) {
 			t.Fatalf("log contains token: %s", joined)
 		}
 	})
+}
+
+func TestGitHubUserJSON(t *testing.T) {
+	encoded, err := json.Marshal(GitHubUser{Login: "alice", AvatarURL: "https://avatars.githubusercontent.com/u/1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"login":"alice","avatar_url":"https://avatars.githubusercontent.com/u/1"}`
+	if string(encoded) != want {
+		t.Fatalf("user JSON = %s; want %s", encoded, want)
+	}
 }
 
 func assertSplit(t *testing.T, kind string) {

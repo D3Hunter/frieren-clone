@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
+
+	"go.uber.org/zap"
 )
 
 type closingPR struct {
@@ -35,9 +38,15 @@ type closingResponse struct {
 	Data struct {
 		Repository map[string]*closingIssue `json:"repository"`
 	} `json:"data"`
-	Errors []struct {
-		Message string `json:"message"`
-	} `json:"errors"`
+	Errors []closingGraphQLError `json:"errors"`
+}
+
+type closingGraphQLError struct {
+	Message    string `json:"message"`
+	Type       string `json:"type"`
+	Extensions struct {
+		Code string `json:"code"`
+	} `json:"extensions"`
 }
 
 // LinkedPRAuthor returns authors of PRs linked by GitHub closing references.
@@ -137,15 +146,70 @@ func graphqlString(value string) string {
 }
 
 func (c *GitHubClient) fetchClosingPRs(ctx context.Context, query string) (closingResponse, error) {
+	waits := 0
+	serverErrors := 0
+	for {
+		resp, responseBody, err := c.doClosingPRs(ctx, query)
+		if err != nil {
+			return closingResponse{}, err
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var parsed closingResponse
+			if err := json.Unmarshal(responseBody, &parsed); err != nil {
+				return closingResponse{}, fmt.Errorf("decode github graphql response: %w", err)
+			}
+			if len(parsed.Errors) == 0 {
+				return parsed, nil
+			}
+			if !graphQLRateLimited(parsed.Errors) {
+				return closingResponse{}, fmt.Errorf("github graphql: %s", parsed.Errors[0].Message)
+			}
+		case http.StatusForbidden, http.StatusTooManyRequests:
+			if resp.StatusCode == http.StatusForbidden && !rateLimited(resp) && !rateLimitText(githubMessage(responseBody)) {
+				return closingResponse{}, fmt.Errorf("github graphql status %d: %s", resp.StatusCode, githubMessage(responseBody))
+			}
+		case http.StatusBadGateway, http.StatusServiceUnavailable:
+			if serverErrors >= 2 {
+				return closingResponse{}, fmt.Errorf("github graphql status %d: %s", resp.StatusCode, githubMessage(responseBody))
+			}
+			serverErrors++
+			delay := time.Duration(serverErrors) * time.Second
+			c.logger.Info("github graphql retry", zap.Int("status", resp.StatusCode), zap.Duration("delay", delay))
+			if err := c.waitGraphQL(ctx, delay); err != nil {
+				return closingResponse{}, fmt.Errorf("github graphql retry wait: %w", err)
+			}
+			continue
+		default:
+			return closingResponse{}, fmt.Errorf("github graphql status %d: %s", resp.StatusCode, githubMessage(responseBody))
+		}
+		// GraphQL can report a rate limit in HTTP 200 while returning no usable data.
+		waits++
+		delay := retryDelay(resp, c.now())
+		if delay <= 0 {
+			// A reset timestamp at the current second must not create a tight retry loop.
+			delay = time.Second
+		}
+		c.logger.Info("github graphql rate limit", zap.Int("status", resp.StatusCode), zap.Duration("delay", delay))
+		if err := c.waitGraphQL(ctx, delay); err != nil {
+			return closingResponse{}, fmt.Errorf("github graphql rate limit wait: %w", err)
+		}
+		if waits >= 3 {
+			return closingResponse{}, fmt.Errorf("github graphql rate limit exhausted")
+		}
+	}
+}
+
+func (c *GitHubClient) doClosingPRs(ctx context.Context, query string) (*http.Response, []byte, error) {
 	body, err := json.Marshal(struct {
 		Query string `json:"query"`
 	}{Query: query})
 	if err != nil {
-		return closingResponse{}, fmt.Errorf("encode github graphql request: %w", err)
+		return nil, nil, fmt.Errorf("encode github graphql request: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/graphql", bytes.NewReader(body))
 	if err != nil {
-		return closingResponse{}, fmt.Errorf("build github graphql request: %w", err)
+		return nil, nil, fmt.Errorf("build github graphql request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -154,22 +218,44 @@ func (c *GitHubClient) fetchClosingPRs(ctx context.Context, query string) (closi
 	req.Header.Set("User-Agent", "issuestats")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return closingResponse{}, fmt.Errorf("github graphql request: %w", err)
+		return nil, nil, fmt.Errorf("github graphql request: %w", err)
 	}
 	defer resp.Body.Close()
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return closingResponse{}, fmt.Errorf("read github graphql response: %w", err)
+		return nil, nil, fmt.Errorf("read github graphql response: %w", err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return closingResponse{}, fmt.Errorf("github graphql status %d: %s", resp.StatusCode, githubMessage(responseBody))
+	return resp, responseBody, nil
+}
+
+func graphQLRateLimited(errors []closingGraphQLError) bool {
+	for _, item := range errors {
+		if rateLimitText(item.Type) || rateLimitText(item.Extensions.Code) || rateLimitText(item.Message) {
+			return true
+		}
 	}
-	var parsed closingResponse
-	if err := json.Unmarshal(responseBody, &parsed); err != nil {
-		return closingResponse{}, fmt.Errorf("decode github graphql response: %w", err)
+	return false
+}
+
+func rateLimitText(value string) bool {
+	value = strings.ToLower(value)
+	return strings.Contains(value, "rate limit") || strings.Contains(value, "rate_limit") || strings.Contains(value, "ratelimit")
+}
+
+func (c *GitHubClient) waitGraphQL(ctx context.Context, delay time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if len(parsed.Errors) > 0 {
-		return closingResponse{}, fmt.Errorf("github graphql: %s", parsed.Errors[0].Message)
+	// Keep the existing injectable wait hook while allowing cancellation to stop the request.
+	done := make(chan struct{})
+	go func() {
+		c.wait(delay)
+		close(done)
+	}()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return ctx.Err()
 	}
-	return parsed, nil
 }

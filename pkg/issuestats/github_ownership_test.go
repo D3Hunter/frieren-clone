@@ -138,6 +138,121 @@ func TestClosingQueryQuotesJSONStrings(t *testing.T) {
 	}
 }
 
+func TestLinkedPRAuthorRetries(t *testing.T) {
+	t.Run("403 rate limit uses retry after", func(t *testing.T) {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if calls == 1 {
+				w.Header().Set("Retry-After", "2")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			writeJSON(w, map[string]any{"data": map[string]any{"repository": map[string]any{"i0": graphIssue(false, "", []any{})}}})
+		}))
+		defer server.Close()
+		client := testGitHubClient(t, server.URL, time.Now())
+		var waits []time.Duration
+		client.wait = func(d time.Duration) { waits = append(waits, d) }
+		got, err := client.LinkedPRAuthor(context.Background(), "acme/widgets", []int{1})
+		if err != nil || calls != 2 || got[1] == nil || !reflect.DeepEqual(waits, []time.Duration{2 * time.Second}) {
+			t.Fatalf("authors=%+v calls=%d waits=%v err=%v", got, calls, waits, err)
+		}
+	})
+
+	t.Run("429 exhausts three wait budget", func(t *testing.T) {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer server.Close()
+		client := testGitHubClient(t, server.URL, time.Now())
+		var waits []time.Duration
+		client.wait = func(d time.Duration) { waits = append(waits, d) }
+		_, err := client.LinkedPRAuthor(context.Background(), "acme/widgets", []int{1})
+		if err == nil || !strings.Contains(err.Error(), "rate limit") || calls != 3 || !reflect.DeepEqual(waits, []time.Duration{time.Second, time.Second, time.Second}) {
+			t.Fatalf("calls=%d waits=%v err=%v", calls, waits, err)
+		}
+	})
+
+	t.Run("502 and 503 retry twice", func(t *testing.T) {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if calls <= 2 {
+				w.WriteHeader([]int{http.StatusBadGateway, http.StatusServiceUnavailable}[calls-1])
+				return
+			}
+			writeJSON(w, map[string]any{"data": map[string]any{"repository": map[string]any{"i0": graphIssue(false, "", []any{})}}})
+		}))
+		defer server.Close()
+		client := testGitHubClient(t, server.URL, time.Now())
+		var waits []time.Duration
+		client.wait = func(d time.Duration) { waits = append(waits, d) }
+		_, err := client.LinkedPRAuthor(context.Background(), "acme/widgets", []int{1})
+		if err != nil || calls != 3 || !reflect.DeepEqual(waits, []time.Duration{time.Second, 2 * time.Second}) {
+			t.Fatalf("calls=%d waits=%v err=%v", calls, waits, err)
+		}
+	})
+
+	t.Run("HTTP 200 GraphQL rate limit type retries", func(t *testing.T) {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if calls == 1 {
+				writeJSON(w, map[string]any{"errors": []any{map[string]any{"type": "RATE_LIMITED", "message": "blocked"}}})
+				return
+			}
+			writeJSON(w, map[string]any{"data": map[string]any{"repository": map[string]any{"i0": graphIssue(false, "", []any{})}}})
+		}))
+		defer server.Close()
+		client := testGitHubClient(t, server.URL, time.Now())
+		var waits []time.Duration
+		client.wait = func(d time.Duration) { waits = append(waits, d) }
+		_, err := client.LinkedPRAuthor(context.Background(), "acme/widgets", []int{1})
+		if err != nil || calls != 2 || !reflect.DeepEqual(waits, []time.Duration{time.Second}) {
+			t.Fatalf("calls=%d waits=%v err=%v", calls, waits, err)
+		}
+	})
+
+	t.Run("cancel during retry wait", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer server.Close()
+		client := testGitHubClient(t, server.URL, time.Now())
+		waitStarted := make(chan struct{})
+		releaseWait := make(chan struct{})
+		defer close(releaseWait)
+		client.wait = func(time.Duration) { close(waitStarted); <-releaseWait }
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := client.LinkedPRAuthor(ctx, "acme/widgets", []int{1})
+			done <- err
+		}()
+		select {
+		case <-waitStarted:
+		case err := <-done:
+			t.Fatalf("returned before retry wait: %v", err)
+		case <-time.After(time.Second):
+			t.Fatal("retry wait did not start")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
+				t.Fatalf("canceled wait error = %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("canceled request stayed in retry wait")
+		}
+	})
+}
+
 func readGraphQLQuery(t *testing.T, r *http.Request) string {
 	t.Helper()
 	if r.Method != http.MethodPost || r.URL.Path != "/graphql" || r.Header.Get("Authorization") != "Bearer test-token" || r.Header.Get("Content-Type") != "application/json" {

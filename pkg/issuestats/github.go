@@ -17,8 +17,8 @@ import (
 
 // GitHubUser identifies a GitHub account shown as an issue owner.
 type GitHubUser struct {
-	Login     string
-	AvatarURL string
+	Login     string `json:"login"`
+	AvatarURL string `json:"avatar_url"`
 }
 
 // Issue is one GitHub issue stored for stats. Nil owner slices mean ownership
@@ -306,10 +306,13 @@ func itemsToIssues(items []searchItem) []Issue {
 			State:     item.State,
 			CreatedAt: item.CreatedAt,
 			ClosedAt:  item.ClosedAt,
-			Assignees: make([]GitHubUser, 0, len(item.Assignees)),
 		}
-		for _, assignee := range item.Assignees {
-			issue.Assignees = append(issue.Assignees, GitHubUser{Login: assignee.Login, AvatarURL: assignee.AvatarURL})
+		if item.Assignees != nil {
+			// GitHub may omit or null this field; only an explicit array proves ownership was checked.
+			issue.Assignees = make([]GitHubUser, 0, len(item.Assignees))
+			for _, assignee := range item.Assignees {
+				issue.Assignees = append(issue.Assignees, GitHubUser{Login: assignee.Login, AvatarURL: assignee.AvatarURL})
+			}
 		}
 		for _, label := range item.Labels {
 			issue.Labels = append(issue.Labels, label.Name)
