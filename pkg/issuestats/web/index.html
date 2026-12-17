@@ -173,6 +173,7 @@
   .owner-person a.owner-name:hover { text-decoration: underline; }
   .owner-avatar, .owner-avatar-fallback { flex: none; width: 20px; height: 20px; border-radius: 50%; }
   .owner-avatar-fallback { display: inline-grid; place-items: center; background: #e9dfd9; color: var(--ink); font-size: 11px; font-weight: 700; }
+  .owner-avatar-fallback::before { content: attr(data-initial); }
   .ownership-note, .ownership-empty { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
   .trend-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; }
   .trend-grid .panel { margin-top: 0; min-width: 0; }
@@ -652,7 +653,8 @@ function ownerPerson(person) {
     avatar.alt = person.login + " avatar";
   } else {
     avatar.className = "owner-avatar-fallback";
-    avatar.textContent = (person.login || "?").slice(0, 1).toUpperCase();
+    // CSS keeps the visible initial out of the readable owner text.
+    avatar.dataset.initial = (person.login || "?").slice(0, 1).toUpperCase();
     avatar.setAttribute("aria-hidden", "true");
   }
   item.appendChild(avatar);
@@ -709,17 +711,22 @@ function issueOwner(issue) {
   // A missing array comes from a legacy scan; an explicit empty array confirms no owner.
   const assignees = issue.assignees;
   const authors = issue.pr_authors;
+  let people = [];
   if (Array.isArray(assignees) && assignees.length > 0) {
-    line.textContent = "Assigned";
-    assignees.forEach(function (person) { line.appendChild(ownerPerson(person)); });
+    line.textContent = "Assigned: ";
+    people = assignees;
   } else if (assignees == null || authors == null) {
     line.textContent = "Assignment not synced";
   } else if (authors.length > 0) {
-    line.textContent = "PR author via linked PR";
-    authors.forEach(function (person) { line.appendChild(ownerPerson(person)); });
+    line.textContent = "PR author via linked PR: ";
+    people = authors;
   } else {
     line.textContent = "Unassigned";
   }
+  people.forEach(function (person, index) {
+    if (index > 0) line.appendChild(document.createTextNode(", "));
+    line.appendChild(ownerPerson(person));
+  });
   return line;
 }
 

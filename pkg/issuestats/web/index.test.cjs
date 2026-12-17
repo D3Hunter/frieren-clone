@@ -221,32 +221,39 @@ function ownerIssue(owners = {}) {
     assignees: [], pr_authors: [], ...owners };
 }
 
+function combinedTextContent(node) {
+  return node.textContent + (node.children || []).map(combinedTextContent).join('');
+}
+
 test('drawer places all assignees below severity and ahead of PR authors', () => {
   const { rows } = ownerDrawer([ownerIssue({
     assignees: [{ login: 'alice', avatar_url: 'https://avatars.githubusercontent.com/u/1' },
-      { login: 'bob', avatar_url: '' }],
+      { login: 'bob', avatar_url: 'https://avatars.githubusercontent.com/u/2' }],
     pr_authors: [{ login: 'charlie', avatar_url: '' }],
   })]);
   const title = rows[0].children[1];
   assert.equal(title.children[1].textContent, 'major');
   const owner = title.children[2];
+  const people = owner.children.filter((person) => person.children);
   assert.match(owner.textContent, /Assigned/);
-  assert.deepEqual(owner.children.map((person) => person.children.at(-1).textContent), ['@alice', '@bob']);
-  assert.equal(owner.children[0].children[0].src, 'https://avatars.githubusercontent.com/u/1');
-  assert.equal(owner.children[0].children[0].alt, 'alice avatar');
-  assert.equal(owner.children[0].children[1].href, 'https://github.com/alice');
-  assert.equal(owner.children[1].children[0].className, 'owner-avatar-fallback');
+  assert.deepEqual(people.map((person) => person.children.at(-1).textContent), ['@alice', '@bob']);
+  assert.equal(combinedTextContent(owner), 'Assigned: @alice, @bob');
+  assert.equal(people[0].children[0].src, 'https://avatars.githubusercontent.com/u/1');
+  assert.equal(people[0].children[0].alt, 'alice avatar');
+  assert.equal(people[0].children[1].href, 'https://github.com/alice');
+  assert.equal(people[1].children[0].alt, 'bob avatar');
   assert.equal(rows[0].children.length, 2);
 });
 
 test('drawer shows PR author fallback, unassigned, and unknown assignment distinctly', () => {
   const { rows } = ownerDrawer([
-    ownerIssue({ pr_authors: [{ login: 'reviewer', avatar_url: '' }] }),
+    ownerIssue({ pr_authors: [{ login: 'reviewer', avatar_url: 'https://avatars.githubusercontent.com/u/3' }] }),
     ownerIssue(),
     ownerIssue({ assignees: null, pr_authors: [] }),
     ownerIssue({ assignees: [], pr_authors: null }),
   ]);
   assert.match(rows[0].children[1].children[2].textContent, /PR author.*via linked PR/);
+  assert.equal(combinedTextContent(rows[0].children[1].children[2]), 'PR author via linked PR: @reviewer');
   assert.equal(rows[0].children[1].children[2].children[0].children.at(-1).textContent, '@reviewer');
   assert.equal(rows[1].children[1].children[2].textContent, 'Unassigned');
   assert.equal(rows[2].children[1].children[2].textContent, 'Assignment not synced');
@@ -266,7 +273,9 @@ test('owner names stay text and unsafe profile/avatar URLs are discarded', () =>
     { login: 'bad/name<script>', avatar_url: 'https://avatars.githubusercontent.com.evil.test/u/1' },
     { login: 'safe-name', avatar_url: 'javascript:alert(1)' },
   ] })]);
-  const people = rows[0].children[1].children[2].children;
+  const line = rows[0].children[1].children[2];
+  const people = line.children.filter((node) => node.children);
+  assert.equal(combinedTextContent(line), 'Assigned: @bad/name<script>, @safe-name');
   assert.equal(people[0].children.at(-1).id, 'span');
   assert.equal(people[0].children.at(-1).textContent, '@bad/name<script>');
   assert.equal(people[0].children[0].className, 'owner-avatar-fallback');
