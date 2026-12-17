@@ -18,7 +18,7 @@ After this change, a person can see who owns each issue in the drawer and where 
 
 - [x] (2026-12-17) Approved drawer A and dashboard B; reviewed design and baseline tests.
 - [x] (2026-12-17 16:01 CST) Milestone 1: REST assignees and bounded GraphQL linked-PR-author lookup implemented, tested, and reviewed through commit `9152d74`.
-- [ ] Milestone 2: Persist owner arrays and the current snapshot completion marker; refresh them in init and sync.
+- [x] (2026-12-17 16:15 CST) Milestone 2: Store migration and init/sync ownership refresh implemented, tested, and reviewed through commits `dfad40d` and `5da3e02`.
 - [ ] Milestone 3: Aggregate filtered coverage and ranked owners, and render panel and drawer.
 - [ ] Milestone 4: Run full verification and inspect desktop/mobile UI against a temporary database.
 
@@ -45,7 +45,7 @@ After this change, a person can see who owns each issue in the drawer and where 
 
 ## Outcomes & Retrospective
 
-Milestone 1 delivers GitHub identity retrieval with an explicit unknown-versus-empty assignee distinction and bounded GraphQL retries. Storage, sync, summary, UI, and end-to-end verification remain.
+Milestone 1 delivers GitHub identity retrieval with an explicit unknown-versus-empty assignee distinction and bounded GraphQL retries. Milestone 2 adds nullable owner arrays, a completion marker, and current-week refresh while preserving owners during historical scans. Summary, UI, and end-to-end verification remain.
 
 ## Context and Orientation
 
@@ -169,4 +169,4 @@ The first failing tests provide proof that each new behavior was absent. The foc
 
 ## Revision note
 
-Created 2026-12-17 to implement the user-approved ownership design. Revised 2026-12-17 after plan review to prevent historical scans from changing saved owners and to give exact disposable visual-fixture commands. Revised again 2026-12-17 to copy the latest snapshot into the actual current week when the saved data is older and assert the resulting ownership response. Revised again 2026-12-17 after Milestone 1 quality review to require REST-equivalent GraphQL retries, stable JSON user fields, and unknown handling for omitted assignees. Revised again 2026-12-17 to fail current-week enrichment before its transaction if REST omitted the assignee field, covering both open and New/Fixed-only issues. Update this note with a dated reason whenever the plan changes.
+Created 2026-12-17 to implement the user-approved ownership design. Revised 2026-12-17 after plan review to prevent historical scans from changing saved owners and to give exact disposable visual-fixture commands. Revised again 2026-12-17 to copy the latest snapshot into the actual current week when the saved data is older and assert the resulting ownership response. Revised again 2026-12-17 after Milestone 1 quality review to require REST-equivalent GraphQL retries, stable JSON user fields, and unknown handling for omitted assignees. Revised again 2026-12-17 to fail current-week enrichment before its transaction if REST omitted the assignee field, covering both open and New/Fixed-only issues. Updated progress 2026-12-17 after reviewed GitHub and store/sync milestones. Update this note with a dated reason whenever the plan changes.
