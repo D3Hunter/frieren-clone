@@ -62,6 +62,28 @@ function pageHarness() {
   return { context, document, listeners, windowListeners, element: (id) => document.getElementById(id) };
 }
 
+test('header shows init and sync times for the selected repos', () => {
+  const page = pageHarness();
+  const repos = [
+    { name: 'owner/a', initialized: true, initialized_at: '2026-12-17T08:59:14Z', last_sync_at: '2026-12-17T10:21:27Z' },
+    { name: 'owner/b', initialized: false, initialized_at: null, last_sync_at: null },
+  ];
+  const status = page.element('sync-status');
+
+  page.context.renderSyncStatus({ repo: 'all', repos });
+  assert.equal(status.hidden, false);
+  assert.equal(status.children.length, 2);
+  assert.match(status.children[0].textContent, /owner\/a.*Initialized .*Last sync /);
+  assert.match(status.children[1].textContent, /owner\/b.*Not initialized/);
+
+  page.context.renderSyncStatus({ repo: 'owner/a', repos });
+  assert.equal(status.children.length, 1);
+  assert.match(status.children[0].textContent, /owner\/a.*Last sync /);
+
+  page.context.renderSyncStatus({ repo: 'all', repos: [] });
+  assert.equal(status.hidden, true);
+});
+
 test('body read failures show a recoverable error', async () => {
   const page = pageHarness();
   page.context.fetch = async () => ({ ok: false, text: async () => { throw new Error('read failed'); } });
@@ -225,11 +247,11 @@ function combinedTextContent(node) {
   return node.textContent + (node.children || []).map(combinedTextContent).join('');
 }
 
-test('drawer places all assignees below severity and ahead of PR authors', () => {
+test('drawer keeps assignees when linked PR authors are the same people', () => {
   const { rows } = ownerDrawer([ownerIssue({
     assignees: [{ login: 'alice', avatar_url: 'https://avatars.githubusercontent.com/u/1' },
       { login: 'bob', avatar_url: 'https://avatars.githubusercontent.com/u/2' }],
-    pr_authors: [{ login: 'charlie', avatar_url: '' }],
+    pr_authors: [{ login: 'BOB', avatar_url: '' }, { login: 'ALICE', avatar_url: '' }],
   })]);
   const title = rows[0].children[1];
   assert.equal(title.children[1].textContent, 'major');
@@ -243,6 +265,24 @@ test('drawer places all assignees below severity and ahead of PR authors', () =>
   assert.equal(people[0].children[0].children[0].alt, 'alice avatar');
   assert.equal(people[1].children[0].children[0].alt, 'bob avatar');
   assert.equal(rows[0].children.length, 2);
+});
+
+test('drawer and owner filter prefer a divergent linked PR author', () => {
+  const issue = ownerIssue({ number: 74532, assignees: [{ login: 'GMHDBJD' }],
+    pr_authors: [{ login: 'siddontang' }] });
+  const { rows } = ownerDrawer([issue]);
+  assert.equal(combinedTextContent(rows[0].children[1].children[2]), 'PR author via linked PR: @siddontang');
+
+  const page = pageHarness();
+  const summary = { initialized: true, severity_open: [], components: [], issues: [issue],
+    ownership: { github_assigned: 0, pr_author_fallback: 1, no_owner: 0,
+      top_owners: [{ login: 'siddontang', count: 1 }] } };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderOwnership(summary);
+  page.element('ownership-owners').children[0].listeners.get('click')();
+  assert.equal(page.element('issue-count').textContent, '1');
+  assert.equal(page.element('issue-name').textContent, '@siddontang');
 });
 
 test('drawer shows PR author fallback, unassigned, and unknown assignment distinctly', () => {
@@ -294,19 +334,65 @@ test('a failed GitHub avatar falls back to initials inside the profile link', ()
   assert.equal(link.children[1].textContent, '@alice');
 });
 
-test('ownership panel shows filtered counts and at most five top owners', () => {
+test('ownership panel shows filtered counts and at most ten top owners', () => {
   const page = pageHarness();
   page.context.renderOwnership({ repo: 'all', severity: 'major', ownership: {
     github_assigned: 4, pr_author_fallback: 2, no_owner: 1,
-    top_owners: Array.from({ length: 6 }, (_, n) => ({ login: `owner${n}`, count: 6 - n,
+    top_owners: Array.from({ length: 11 }, (_, n) => ({ login: `owner${n}`, count: 11 - n,
       avatar_url: n === 0 ? 'https://avatars.githubusercontent.com/u/1' : '' })),
   } });
   assert.deepEqual(page.element('ownership-counts').children.map((node) => node.children[0].textContent), ['4', '2', '1']);
-  assert.equal(page.element('ownership-owners').children.length, 5);
+  assert.equal(page.element('ownership-owners').children.length, 10);
   assert.equal(page.element('ownership-owners').children[0].children[0].children[0].children[1].textContent, '@owner0');
-  assert.equal(page.element('ownership-owners').children[0].children[1].textContent, '6');
+  assert.equal(page.element('ownership-owners').children[0].children[1].textContent, '11');
   assert.match(page.element('ownership-note').textContent, /overlap/i);
   assert.match(html, /<\/div>\s*<section[^>]*id="ownership-panel"[\s\S]*?<h2>Components<\/h2>/);
+});
+
+test('clicking an owner shows only their open issues and returns focus on close', () => {
+  const page = pageHarness();
+  const summary = { initialized: true, severity_open: [], components: [],
+    ownership: { github_assigned: 1, pr_author_fallback: 1, no_owner: 0,
+      top_owners: [{ login: 'Alice', count: 2, avatar_url: '' }] },
+    issues: [
+      ownerIssue({ number: 1, assignees: [{ login: 'Alice' }], open: true }),
+      ownerIssue({ number: 2, pr_authors: [{ login: 'alice' }], open: true }),
+      ownerIssue({ number: 3, assignees: [{ login: 'Bob' }], open: true }),
+      ownerIssue({ number: 4, assignees: [{ login: 'Alice' }], open: false }),
+    ] };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderOwnership(summary);
+  const button = page.element('ownership-owners').children[0];
+  button.listeners.get('click')();
+  assert.equal(page.element('issue-panel').hidden, false);
+  assert.equal(page.element('issue-name').textContent, '@Alice');
+  assert.equal(page.element('issue-count').textContent, '2');
+  assert.equal(page.element('issues').children.length, 2);
+  assert.equal(page.element('issue-set-control').hidden, true);
+  page.element('issue-close').listeners.get('click')();
+  assert.equal(page.element('issue-panel').hidden, true);
+  assert.equal(page.document.activeElement, button);
+});
+
+test('severity choices combine named values while All clears them', () => {
+  const page = pageHarness();
+  const requests = [];
+  page.context.fetch = async (url) => {
+    requests.push(new URL(url, 'http://localhost').searchParams.get('severity'));
+    return { ok: false, status: 500, text: async () => 'test' };
+  };
+  page.context.fillSeverities(['minor', 'major', 'critical'], []);
+  const options = () => page.element('severity-options').children;
+  options()[2].listeners.get('click')();
+  options()[3].listeners.get('click')();
+  assert.deepEqual(JSON.parse(page.element('severity').value), ['major', 'critical']);
+  assert.equal(page.element('severity').textContent, 'major, critical');
+  assert.deepEqual(JSON.parse(requests.at(-1)), ['major', 'critical']);
+  options()[0].listeners.get('click')();
+  assert.equal(page.element('severity').value, 'all');
+  assert.equal(requests.at(-1), 'all');
+  assert.equal(options()[0].attributes['aria-pressed'], 'true');
 });
 
 test('ownership panel distinguishes unavailable from known empty', () => {
@@ -324,10 +410,10 @@ test('ownership panel distinguishes unavailable from known empty', () => {
 
 test('ownership panel constrains long content at mobile widths', () => {
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
-  assert.match(html, /\.ownership-counts\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(html, /\.ownership-counts,\s*\.ownership-owners\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(html, /\.ownership-row\s*\{[^}]*min-width:\s*0/);
   assert.match(html, /\.owner-person\s*\{[^}]*min-width:\s*0/);
   assert.match(html, /\.owner-name\s*\{[^}]*overflow-wrap:\s*anywhere/);
-  assert.match(html, /@media \(max-width: 720px\)[\s\S]*\.ownership-counts\s*\{[^}]*grid-template-columns:\s*1fr/);
 });
 
 test('components show linked PR counts and legacy unknowns', () => {
@@ -667,6 +753,48 @@ test('headline distinguishes signed weekly net flow from the open snapshot', () 
   assert.equal(page.element('totals').children[0].children[0].textContent, '—');
   assert.ok(!page.element('totals').children[0].children.map((child) => child.textContent).join(' ').includes('NaN'));
   assert.ok(!page.element('totals').children[0].children.map((child) => child.textContent).join(' ').includes('net flow'));
+});
+
+test('headline totals and priority counts open their matching issue lists', () => {
+  const page = pageHarness();
+  const summary = {
+    initialized: true, severity: 'all', week_start: '2026-12-11', components: [], weeks: [],
+    existing_open: 4, new_this_week: 2, fixed_this_week: 3,
+    severity_open: [
+      { severity: 'severity/critical', open: 1 },
+      { severity: 'severity/major', open: 2 },
+      { severity: 'severity/moderate', open: 1 },
+    ],
+    new_by_severity: { 'severity/critical': 1, 'severity/major': 1 },
+    fixed_by_severity: { 'severity/critical': 1, 'severity/major': 1, 'severity/moderate': 1 },
+    issues: [
+      ownerIssue({ number: 1, severity: 'severity/critical', open: true, new: true, fixed: false }),
+      ownerIssue({ number: 2, severity: 'severity/major', open: true, new: true, fixed: false }),
+      ownerIssue({ number: 3, severity: 'severity/major', open: true, new: false, fixed: true }),
+      ownerIssue({ number: 4, severity: 'severity/moderate', open: true, new: false, fixed: true }),
+      ownerIssue({ number: 5, severity: 'severity/critical', open: false, new: false, fixed: true }),
+    ],
+  };
+  page.context.mockSummary = summary;
+  vm.runInContext('currentSummary = mockSummary', page.context);
+  page.context.renderCards(summary);
+  for (const [cardIndex, buttonIndex, count, label] of [
+    [0, 0, '4', 'Open bugs'], [1, 0, '2', 'New this week'], [2, 0, '3', 'Fixed this week'],
+    [0, 1, '1', 'Open bugs · critical'], [0, 2, '2', 'Open bugs · major'],
+    [1, 1, '1', 'New this week · critical'], [1, 2, '1', 'New this week · major'],
+    [2, 1, '1', 'Fixed this week · critical'], [2, 2, '1', 'Fixed this week · major'],
+  ]) {
+    const card = page.element('totals').children[cardIndex];
+    const button = buttonIndex === 0 ? card.children[0]
+      : card.children.find((child) => child.className === 'priority-breakdown').children[buttonIndex];
+    button.listeners.get('click')();
+    assert.equal(page.element('issue-name').textContent, label);
+    assert.equal(page.element('issue-count').textContent, count);
+    assert.equal(page.element('issues').children.length, Number(count));
+    assert.equal(page.element('issue-set-control').hidden, true);
+    page.element('issue-close').listeners.get('click')();
+    assert.equal(page.document.activeElement, button);
+  }
 });
 
 test('priority counts explicitly belong to each headline total', () => {

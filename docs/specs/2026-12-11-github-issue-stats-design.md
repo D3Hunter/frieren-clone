@@ -267,8 +267,8 @@ Running `init` again refreshes the open issues and the current week's snapshot. 
 
 For each initialized repo, `sync` walks weeks from the earliest saved stats week (or the init week if there is no earlier one) through the current week.
 
-- A past week whose `week_stats.scanned_at` is already set is skipped.
-- `sync -rebuild` scans those past weeks again.
+- A past week is skipped only when its `week_stats.scanned_at` is at or after the week's end. A scan made while that week was current is partial and is refreshed on a later `sync` after the week ends.
+- `sync -rebuild` scans completed past weeks again.
 - The current week is scanned on every `sync`, including when `-rebuild` is absent, because the week is still in progress.
 
 For a week that is scanned, inside one transaction:
@@ -283,7 +283,7 @@ For a week that is scanned, inside one transaction:
 
 A search, split, or database error rolls that transaction back, logs the repo, week, and query, and exits non-zero. Weeks committed earlier in the same run stay committed. Later weeks are not started.
 
-An issue closed and then reopened during the current week disappears from the fixed set on the next `sync`, because the current week's events are replaced from the latest `closed_at`. A past week is left as stored. `sync -rebuild` recomputes past weeks from the timestamps GitHub returns at rebuild time, but keeps the saved labels of events already recorded for those weeks.
+An issue closed and then reopened during the current week disappears from the fixed set on the next `sync`, because the current week's events are replaced from the latest `closed_at`. A past week last scanned before its end is refreshed once on a later `sync`; completed past weeks are left as stored. `sync -rebuild` recomputes past weeks from the timestamps GitHub returns at rebuild time, but keeps the saved labels of events already recorded for those weeks.
 
 ## 11. Classification
 
@@ -450,7 +450,7 @@ Sync tests use a fake `SearchClient`. They show that:
 - A second `init` replaces the snapshot and keeps existing week events.
 - `sync` records new and fixed, including one issue that is both.
 - `sync` does not request a week before the first saved stats or init week.
-- A second `sync` skips a past week whose `scanned_at` is set, and still searches the current week.
+- A later `sync` revisits a past week whose `scanned_at` is before its end, then skips it on subsequent runs and still searches the current week.
 - `sync -rebuild` searches that past week again and does not replace its snapshot.
 - A failed search leaves the week without `scanned_at`, and the previous week remains.
 - `sync` on a repo with no `initialized_at` returns before any search.

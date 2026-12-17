@@ -159,8 +159,8 @@ func TestSync(t *testing.T) {
 	if err := Sync(ctx, cfg, client, store, later, false, zap.NewNop()); err != nil {
 		t.Fatalf("later sync: %v", err)
 	}
-	if containsQuery(client.queries, "created:2026-12-09..2026-12-18") {
-		t.Fatalf("scanned week was searched again: %v", client.queries)
+	if !containsQuery(client.queries, "created:2026-12-09..2026-12-18") {
+		t.Fatalf("partial week was not searched again: %v", client.queries)
 	}
 	missed := loadStats(t, store, repoID, "2026-12-18")
 	if missed.OpenCount != nil || missed.ScannedAt == nil {
@@ -215,6 +215,47 @@ func TestSync(t *testing.T) {
 	}
 }
 
+func TestSyncRevisitsWeekScannedBeforeItsEnd(t *testing.T) {
+	ctx := context.Background()
+	loc := mustLoc(t)
+	partial := time.Date(2026, 12, 11, 15, 0, 0, 0, loc)
+	later := time.Date(2026, 12, 25, 15, 0, 0, 0, loc)
+	store := openTestStore(t)
+	cfg := testConfig(t, loc)
+	initial := &fakeSearch{fn: func(string) ([]Issue, error) { return nil, nil }}
+	if err := Init(ctx, cfg, initial, store, partial, zap.NewNop()); err != nil {
+		t.Fatal(err)
+	}
+	repoID, _ := findRepo(t, store, "owner/name")
+	created := time.Date(2026, 12, 16, 12, 0, 0, 0, loc)
+	client := &fakeSearch{fn: func(query string) ([]Issue, error) {
+		if strings.Contains(query, "created:2026-12-09..2026-12-18") {
+			return []Issue{openIssue(42, created, []string{"sql"})}, nil
+		}
+		return nil, nil
+	}}
+	if err := Sync(ctx, cfg, initial, store, partial, false, zap.NewNop()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Sync(ctx, cfg, client, store, later, false, zap.NewNop()); err != nil {
+		t.Fatal(err)
+	}
+	if events := loadEvents(t, store, repoID, "2026-12-11"); !hasEvent(events, 42, "new") {
+		t.Fatalf("late issue missing from partial week: %+v", events)
+	}
+	stats := loadStats(t, store, repoID, "2026-12-11")
+	if stats.ScannedAt == nil || !stats.ScannedAt.Equal(later) || stats.OpenCount == nil || *stats.OpenCount != 0 {
+		t.Fatalf("completed week stats or original snapshot changed: %+v", stats)
+	}
+	client.queries = nil
+	if err := Sync(ctx, cfg, client, store, later, false, zap.NewNop()); err != nil {
+		t.Fatal(err)
+	}
+	if containsQuery(client.queries, "created:2026-12-09..2026-12-18") {
+		t.Fatalf("completed week searched again: %v", client.queries)
+	}
+}
+
 func TestOwnershipInitPrecedenceAndOpenFallback(t *testing.T) {
 	ctx := context.Background()
 	loc := mustLoc(t)
@@ -234,17 +275,17 @@ func TestOwnershipInitPrecedenceAndOpenFallback(t *testing.T) {
 			return nil, nil
 		}
 	}, authorFn: func(numbers []int) (map[int][]GitHubUser, error) {
-		return map[int][]GitHubUser{2: {author}}, nil
+		return map[int][]GitHubUser{1: {author}, 2: {author}}, nil
 	}}
 	if err := Init(ctx, testConfig(t, loc), client, store, now, zap.NewNop()); err != nil {
 		t.Fatal(err)
 	}
-	if len(client.authorCalls) != 2 || !sameInts(client.authorCalls[0], []int{2}) || !sameInts(client.authorCalls[1], []int{2}) {
+	if len(client.authorCalls) != 2 || !sameInts(client.authorCalls[0], []int{1, 2}) || !sameInts(client.authorCalls[1], []int{1, 2}) {
 		t.Fatalf("author calls = %v", client.authorCalls)
 	}
 	repoID, _ := findRepo(t, store, "owner/name")
 	issues := loadIssues(t, store, repoID)
-	if len(issues) != 3 || issues[0].Assignees[0] != assigned || issues[0].PRAuthor == nil || len(issues[0].PRAuthor) != 0 ||
+	if len(issues) != 3 || issues[0].Assignees[0] != assigned || len(issues[0].PRAuthor) != 1 || issues[0].PRAuthor[0] != author ||
 		len(issues[1].PRAuthor) != 1 || issues[1].PRAuthor[0] != author || issues[2].PRAuthor == nil || len(issues[2].PRAuthor) != 0 {
 		t.Fatalf("owners = %+v", issues)
 	}
@@ -305,7 +346,7 @@ func TestOwnershipSyncClosedFallbackFreshOpenAndRefresh(t *testing.T) {
 	if err := Sync(ctx, cfg, client, store, now, false, zap.NewNop()); err != nil {
 		t.Fatal(err)
 	}
-	if len(client.authorCalls) != 1 || !sameInts(client.authorCalls[0], []int{3}) {
+	if len(client.authorCalls) != 1 || !sameInts(client.authorCalls[0], []int{1, 3}) {
 		t.Fatalf("first author calls = %v", client.authorCalls)
 	}
 	repoID, _ := findRepo(t, store, "owner/name")
@@ -462,7 +503,9 @@ func TestOwnershipGraphQLFailureKeepsCurrentSnapshot(t *testing.T) {
 	repoID, _ := findRepo(t, store, "owner/name")
 	client := &fakeSearch{fn: func(query string) ([]Issue, error) {
 		if strings.Contains(query, "is:open") {
-			return []Issue{openIssue(2, now.AddDate(0, -1, 0), nil)}, nil
+			one := openIssue(2, now.AddDate(0, -1, 0), nil)
+			one.Assignees = []GitHubUser{{Login: "assigned"}}
+			return []Issue{one}, nil
 		}
 		if strings.Contains(query, "linked:pr") {
 			return []Issue{{Number: 2}}, nil
@@ -507,7 +550,7 @@ func TestOwnershipInitMissingEventKeepsInitialOpenSnapshot(t *testing.T) {
 	if err := Init(ctx, testConfig(t, loc), client, store, now, zap.NewNop()); err == nil || !strings.Contains(err.Error(), "assignees") {
 		t.Fatalf("missing event assignees error = %v", err)
 	}
-	if len(client.authorCalls) != 0 {
+	if len(client.authorCalls) != 1 || !sameInts(client.authorCalls[0], []int{1}) {
 		t.Fatalf("GraphQL called on unknown event: %v", client.authorCalls)
 	}
 	repoID, ok := findRepo(t, store, "owner/name")

@@ -564,7 +564,7 @@ func (tx *Tx) GetWeekStats(ctx context.Context, repoID int64, weekStart string) 
 	return stats, true, nil
 }
 
-// WeekScanned reports whether a past week has a completed scan.
+// WeekScanned reports whether a week has any saved scan timestamp.
 func (tx *Tx) WeekScanned(ctx context.Context, repoID int64, weekStart string) (bool, error) {
 	stats, ok, err := tx.GetWeekStats(ctx, repoID, weekStart)
 	if err != nil || !ok {

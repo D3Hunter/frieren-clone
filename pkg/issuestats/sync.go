@@ -192,15 +192,20 @@ func initializedRepos(ctx context.Context, cfg Config, store *SQLiteStore) ([]re
 
 func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo readyRepo, week Week, current, rebuild bool, now time.Time, logger *zap.Logger) error {
 	if !current && !rebuild {
-		var scanned bool
+		var complete bool
 		if err := store.Within(ctx, func(tx *Tx) error {
-			var err error
-			scanned, err = tx.WeekScanned(ctx, repo.id, week.Key)
-			return err
+			stats, ok, err := tx.GetWeekStats(ctx, repo.id, week.Key)
+			if err != nil {
+				return err
+			}
+			// A scan made while the week was in progress can miss later events.
+			// Revisit it once the week has ended before treating it as complete.
+			complete = ok && stats.ScannedAt != nil && !stats.ScannedAt.Before(week.End)
+			return nil
 		}); err != nil {
 			return err
 		}
-		if scanned {
+		if complete {
 			return nil
 		}
 	}
@@ -323,8 +328,8 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 	return nil
 }
 
-// enrichCurrentOwnership resolves current REST assignees and linked PR author
-// fallbacks before any current-week issue or snapshot rows are written.
+// enrichCurrentOwnership resolves current REST assignees and linked PR authors
+// before any current-week issue or snapshot rows are written.
 func enrichCurrentOwnership(ctx context.Context, client SearchClient, repo string, openIssues, newIssues, fixedIssues []Issue, linked map[int]struct{}) error {
 	canonical := make(map[int]*Issue, len(openIssues)+len(newIssues)+len(fixedIssues))
 	open := make(map[int]struct{}, len(openIssues))
@@ -359,10 +364,8 @@ func enrichCurrentOwnership(ctx context.Context, client SearchClient, repo strin
 	var numbers []int
 	for number, issue := range canonical {
 		issue.PRAuthor = []GitHubUser{}
-		if len(issue.Assignees) != 0 {
-			continue
-		}
 		if _, isOpen := open[number]; isOpen {
+			// The linked search bounds GraphQL work for the full open snapshot.
 			if _, isLinked := linked[number]; !isLinked {
 				continue
 			}

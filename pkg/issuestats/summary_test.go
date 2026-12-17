@@ -7,6 +7,60 @@ import (
 	"time"
 )
 
+func TestSummarizeMultipleSeverities(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	got, err := Summarize(cfg, "all", `["major","critical"]`, now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ExistingOpen == nil || *got.ExistingOpen != 2 || got.NewThisWeek != 2 || got.FixedThisWeek != 1 {
+		t.Fatalf("multi severity totals = open %v new %d fixed %d", got.ExistingOpen, got.NewThisWeek, got.FixedThisWeek)
+	}
+	if !reflect.DeepEqual(got.SelectedSeverities, []string{"major", "critical"}) || !reflect.DeepEqual(listedNumbers(got), []int{10, 1}) {
+		t.Fatalf("multi severity selection = %v issues = %v", got.SelectedSeverities, listedNumbers(got))
+	}
+	for _, invalid := range []string{`["all","major"]`, `["nope","major"]`, `[]`} {
+		if _, err := Summarize(cfg, "all", invalid, now, rows); err == nil {
+			t.Fatalf("accepted severity selection %s", invalid)
+		}
+	}
+}
+
+func TestSummarizeRepoRefreshTimes(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	older := now.Add(-2 * time.Hour)
+	newer := now.Add(-5 * time.Minute)
+	rows.Stats["owner/a"] = append(rows.Stats["owner/a"], WeekStats{WeekStart: "2026-12-04", ScannedAt: &older})
+	rows.Stats["owner/a"][0].ScannedAt = &newer
+
+	got, err := Summarize(cfg, "owner/a", "all", now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Repos []struct {
+			Name          string     `json:"name"`
+			InitializedAt *time.Time `json:"initialized_at"`
+			LastSyncAt    *time.Time `json:"last_sync_at"`
+		} `json:"repos"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Repos) != 3 || payload.Repos[0].Name != "owner/a" || payload.Repos[0].InitializedAt == nil || !payload.Repos[0].InitializedAt.Equal(rows.Initialized["owner/a"]) || payload.Repos[0].LastSyncAt == nil || !payload.Repos[0].LastSyncAt.Equal(newer) {
+		t.Fatalf("first repo refresh times = %+v", payload.Repos)
+	}
+	if payload.Repos[1].InitializedAt == nil || payload.Repos[1].LastSyncAt != nil || payload.Repos[2].InitializedAt != nil || payload.Repos[2].LastSyncAt != nil {
+		t.Fatalf("missing refresh times = %+v", payload.Repos)
+	}
+}
+
 func TestSummarizeOwnershipCoverageFiltersAndIdentity(t *testing.T) {
 	t.Parallel()
 	cfg, rows, now := summaryFixture()
@@ -90,13 +144,46 @@ func TestSummarizeOwnershipCoverageFiltersAndIdentity(t *testing.T) {
 	}
 }
 
-func TestSummarizeOwnershipTopFiveTieOrder(t *testing.T) {
+func TestSummarizeOwnershipPrefersDivergentPRAuthor(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	for i := range rows.Issues["owner/a"] {
+		rows.Issues["owner/a"][i].Assignees = []GitHubUser{}
+		rows.Issues["owner/a"][i].PRAuthor = []GitHubUser{}
+	}
+	rows.Issues["owner/a"][0].Assignees = []GitHubUser{{Login: "GMHDBJD"}}
+	rows.Issues["owner/a"][0].PRAuthor = []GitHubUser{{Login: "siddontang"}}
+	rows.Issues["owner/a"][1].Assignees = []GitHubUser{{Login: "alice"}}
+	rows.Issues["owner/a"][1].PRAuthor = []GitHubUser{{Login: "ALICE"}}
+	rows.Issues["owner/a"][2].Assignees = []GitHubUser{{Login: "bob"}}
+	rows.Issues["owner/a"][3].PRAuthor = []GitHubUser{{Login: "closer"}}
+	rows.Stats["owner/a"][0].OwnershipRecorded = true
+
+	got, err := Summarize(cfg, "owner/a", "all", now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Ownership == nil || got.Ownership.GitHubAssigned != 2 || got.Ownership.PRAuthorFallback != 2 || got.Ownership.NoOwner != 0 {
+		t.Fatalf("ownership coverage = %+v", got.Ownership)
+	}
+	want := []string{"alice", "bob", "closer", "siddontang"}
+	if len(got.Ownership.TopOwners) != len(want) {
+		t.Fatalf("ranked owners = %+v", got.Ownership.TopOwners)
+	}
+	for i, login := range want {
+		if got.Ownership.TopOwners[i].Login != login || got.Ownership.TopOwners[i].Count != 1 {
+			t.Fatalf("owner %d = %+v", i, got.Ownership.TopOwners[i])
+		}
+	}
+}
+
+func TestSummarizeOwnershipTopTenTieOrder(t *testing.T) {
 	t.Parallel()
 	cfg, rows, now := summaryFixture()
 	rows.Snapshots["owner/a"] = nil
-	rows.Stats["owner/a"][0].OpenCount = intPtr(6)
+	rows.Stats["owner/a"][0].OpenCount = intPtr(11)
 	rows.Stats["owner/a"][0].OwnershipRecorded = true
-	for i, login := range []string{"Zulu", "Echo", "Delta", "Charlie", "Beta", "Aaron"} {
+	for i, login := range []string{"Zulu", "Echo", "Delta", "Charlie", "Beta", "Aaron", "Foxtrot", "Golf", "Hotel", "India", "Juliet"} {
 		issue := issue(100+i, "major")
 		issue.Assignees = []GitHubUser{{Login: login}}
 		issue.PRAuthor = []GitHubUser{}
@@ -107,10 +194,10 @@ func TestSummarizeOwnershipTopFiveTieOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Ownership == nil || len(got.Ownership.TopOwners) != 5 {
+	if got.Ownership == nil || len(got.Ownership.TopOwners) != 10 {
 		t.Fatalf("owners = %+v", got.Ownership)
 	}
-	for i, want := range []string{"Aaron", "Beta", "Charlie", "Delta", "Echo"} {
+	for i, want := range []string{"Aaron", "Beta", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliet"} {
 		if got.Ownership.TopOwners[i].Login != want {
 			t.Fatalf("top owner %d = %+v", i, got.Ownership.TopOwners)
 		}
@@ -363,6 +450,12 @@ func TestSummarizeEstimatesScannedSeverityHistory(t *testing.T) {
 	missing, err := Summarize(cfg, "all", "all", now, rows)
 	if err != nil || missing.SeverityWeeks[0].OpenBySeverity != nil {
 		t.Fatalf("unscanned week should remain a gap: %+v, %v", missing.SeverityWeeks[0], err)
+	}
+	partial := time.Date(2026, 12, 8, 12, 0, 0, 0, loc)
+	rows.Stats["owner/a"][0].ScannedAt = &partial
+	missing, err = Summarize(cfg, "all", "all", now, rows)
+	if err != nil || missing.SeverityWeeks[0].OpenBySeverity != nil {
+		t.Fatalf("partially scanned week should remain a gap: %+v, %v", missing.SeverityWeeks[0], err)
 	}
 }
 

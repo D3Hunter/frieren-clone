@@ -1,6 +1,7 @@
 package issuestats
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -32,10 +33,12 @@ type StoredRows struct {
 	Initialized map[string]time.Time
 }
 
-// RepoStatus is one configured repo and whether init has run for it.
+// RepoStatus is one configured repo and its latest successful data scan.
 type RepoStatus struct {
-	Name        string `json:"name"`
-	Initialized bool   `json:"initialized"`
+	Name          string     `json:"name"`
+	Initialized   bool       `json:"initialized"`
+	InitializedAt *time.Time `json:"initialized_at,omitempty"`
+	LastSyncAt    *time.Time `json:"last_sync_at,omitempty"`
 }
 
 // SeverityOpen is the unfiltered open count for one severity name.
@@ -80,7 +83,7 @@ type OwnerCount struct {
 	Count     int    `json:"count"`
 }
 
-// OwnershipSummary divides selected open issues by ownership source and ranks people.
+// OwnershipSummary divides selected open issues by chosen ownership source and ranks people.
 type OwnershipSummary struct {
 	GitHubAssigned   int          `json:"github_assigned"`
 	PRAuthorFallback int          `json:"pr_author_fallback"`
@@ -110,23 +113,24 @@ type SeverityWeek struct {
 
 // Summary is the JSON body served when at least one selected repo is initialized.
 type Summary struct {
-	Initialized      bool               `json:"initialized"`
-	Repo             string             `json:"repo"`
-	Severity         string             `json:"severity"`
-	WeekStart        string             `json:"week_start"`
-	ReposNeedingInit []string           `json:"repos_needing_init"`
-	Repos            []RepoStatus       `json:"repos"`
-	ExistingOpen     *int               `json:"existing_open"`
-	Ownership        *OwnershipSummary  `json:"ownership"`
-	NewThisWeek      int                `json:"new_this_week"`
-	FixedThisWeek    int                `json:"fixed_this_week"`
-	NewBySeverity    map[string]int     `json:"new_by_severity"`
-	FixedBySeverity  map[string]int     `json:"fixed_by_severity"`
-	SeverityOpen     []SeverityOpen     `json:"severity_open"`
-	Components       []ComponentSummary `json:"components"`
-	Weeks            []WeekSummary      `json:"weeks"`
-	SeverityWeeks    []SeverityWeek     `json:"severity_weeks"`
-	Issues           []ListedIssue      `json:"issues"`
+	Initialized        bool               `json:"initialized"`
+	Repo               string             `json:"repo"`
+	Severity           string             `json:"severity"`
+	SelectedSeverities []string           `json:"selected_severities"`
+	WeekStart          string             `json:"week_start"`
+	ReposNeedingInit   []string           `json:"repos_needing_init"`
+	Repos              []RepoStatus       `json:"repos"`
+	ExistingOpen       *int               `json:"existing_open"`
+	Ownership          *OwnershipSummary  `json:"ownership"`
+	NewThisWeek        int                `json:"new_this_week"`
+	FixedThisWeek      int                `json:"fixed_this_week"`
+	NewBySeverity      map[string]int     `json:"new_by_severity"`
+	FixedBySeverity    map[string]int     `json:"fixed_by_severity"`
+	SeverityOpen       []SeverityOpen     `json:"severity_open"`
+	Components         []ComponentSummary `json:"components"`
+	Weeks              []WeekSummary      `json:"weeks"`
+	SeverityWeeks      []SeverityWeek     `json:"severity_weeks"`
+	Issues             []ListedIssue      `json:"issues"`
 }
 
 // UninitializedBody is the JSON body when the selection has no initialized repo.
@@ -140,6 +144,7 @@ type UninitializedBody struct {
 type selection struct {
 	repoName             string
 	severity             string
+	selectedSeverities   []string
 	initialized          []RepoConfig
 	needing              []string
 	repos                []RepoStatus
@@ -220,18 +225,19 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 	}
 
 	summary := Summary{
-		Initialized:      true,
-		Repo:             selected.repoName,
-		Severity:         selected.severity,
-		WeekStart:        current.Key,
-		ReposNeedingInit: selected.needing,
-		Repos:            selected.repos,
-		NewBySeverity:    zeroCounts(selected.severities),
-		FixedBySeverity:  zeroCounts(selected.severities),
-		SeverityOpen:     make([]SeverityOpen, 0, len(selected.severities)),
-		Components:       make([]ComponentSummary, 0, len(selected.components)),
-		Weeks:            []WeekSummary{},
-		SeverityWeeks:    []SeverityWeek{},
+		Initialized:        true,
+		Repo:               selected.repoName,
+		Severity:           selected.severity,
+		SelectedSeverities: selected.selectedSeverities,
+		WeekStart:          current.Key,
+		ReposNeedingInit:   selected.needing,
+		Repos:              selected.repos,
+		NewBySeverity:      zeroCounts(selected.severities),
+		FixedBySeverity:    zeroCounts(selected.severities),
+		SeverityOpen:       make([]SeverityOpen, 0, len(selected.severities)),
+		Components:         make([]ComponentSummary, 0, len(selected.components)),
+		Weeks:              []WeekSummary{},
+		SeverityWeeks:      []SeverityWeek{},
 	}
 
 	severityCounts := map[string]int{}
@@ -254,17 +260,16 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 				if severity != "" {
 					severityCounts[severity]++
 				}
-				if severityMatches(severity, selected.severity) {
+				if severityMatches(severity, selected.selectedSeverities) {
 					total++
 					list.record(repo, issue, selected, "open")
 					if ownershipKnown {
-						owners := issue.Assignees
+						owners, fromPR := resolvedOwners(issue.Assignees, issue.PRAuthor)
 						switch {
+						case fromPR:
+							summary.Ownership.PRAuthorFallback++
 						case len(owners) > 0:
 							summary.Ownership.GitHubAssigned++
-						case len(issue.PRAuthor) > 0:
-							summary.Ownership.PRAuthorFallback++
-							owners = issue.PRAuthor
 						default:
 							summary.Ownership.NoOwner++
 						}
@@ -315,8 +320,8 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 			}
 			return owners[i].Login < owners[j].Login
 		})
-		if len(summary.Ownership.TopOwners) > 5 {
-			summary.Ownership.TopOwners = summary.Ownership.TopOwners[:5]
+		if len(summary.Ownership.TopOwners) > 10 {
+			summary.Ownership.TopOwners = summary.Ownership.TopOwners[:10]
 		}
 	}
 	for _, name := range selected.severities {
@@ -399,8 +404,9 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 				continue
 			}
 			if !stats.SeverityRecorded {
-				if week.Key == current.Key || stats.ScannedAt == nil {
-					// The current week needs a real snapshot; incomplete past scans stay gaps.
+				if week.Key == current.Key || stats.ScannedAt == nil || stats.ScannedAt.Before(week.End) {
+					// The current week needs a real snapshot; a partial past scan
+					// can be missing issues created or closed before the week ended.
 					severityAvailable = false
 					continue
 				}
@@ -466,6 +472,37 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 	return summary, nil
 }
 
+func resolvedOwners(assignees, authors []GitHubUser) ([]GitHubUser, bool) {
+	if len(authors) > 0 && !sameOwnerLogins(assignees, authors) {
+		return authors, true
+	}
+	return assignees, false
+}
+
+func sameOwnerLogins(first, second []GitHubUser) bool {
+	logins := map[string]bool{}
+	for _, person := range first {
+		if person.Login != "" {
+			logins[strings.ToLower(person.Login)] = true
+		}
+	}
+	other := map[string]bool{}
+	for _, person := range second {
+		if person.Login != "" {
+			other[strings.ToLower(person.Login)] = true
+		}
+	}
+	if len(logins) != len(other) {
+		return false
+	}
+	for login := range logins {
+		if !other[login] {
+			return false
+		}
+	}
+	return true
+}
+
 func visibleComponents(repos []RepoConfig, rows []ComponentSummary) []ComponentSummary {
 	configured := configuredNames(repos, func(repo RepoConfig) []string { return repo.ComponentLabels })
 	kept := []ComponentSummary{}
@@ -529,7 +566,7 @@ func addWeekEvents(week, current Week, repo RepoConfig, events []StoredEvent, is
 			classified.Labels = event.Labels
 		}
 		severity := canonical(Severity(classified.Labels, repo.SeverityLabels), selected.severities)
-		if !severityMatches(severity, selected.severity) {
+		if !severityMatches(severity, selected.selectedSeverities) {
 			continue
 		}
 		names := componentNames(classified, repo, selected.components)
@@ -604,8 +641,17 @@ func prepareSelection(cfg Config, repoFilter, severityFilter string, rows Stored
 		repos:    make([]RepoStatus, 0, len(cfg.Repos)),
 	}
 	for _, repo := range cfg.Repos {
-		_, ok := rows.Initialized[repo.Name]
-		out.repos = append(out.repos, RepoStatus{Name: repo.Name, Initialized: ok})
+		initializedAt, ok := rows.Initialized[repo.Name]
+		status := RepoStatus{Name: repo.Name, Initialized: ok}
+		if ok {
+			status.InitializedAt = &initializedAt
+			for _, stats := range rows.Stats[repo.Name] {
+				if stats.ScannedAt != nil && (status.LastSyncAt == nil || stats.ScannedAt.After(*status.LastSyncAt)) {
+					status.LastSyncAt = stats.ScannedAt
+				}
+			}
+		}
+		out.repos = append(out.repos, status)
 	}
 	for _, repo := range chosen {
 		if _, ok := rows.Initialized[repo.Name]; ok {
@@ -644,11 +690,12 @@ func prepareSelection(cfg Config, repoFilter, severityFilter string, rows Stored
 	}
 	out.severities = uniqueNames(append(out.severities, eventSeverities...))
 	out.components = uniqueNames(append(out.components, eventComponents...))
-	severity, err := canonicalSeverity(severityFilter, out.severities)
+	severity, selectedSeverities, err := canonicalSeveritySelection(severityFilter, out.severities)
 	if err != nil {
 		return selection{}, err
 	}
 	out.severity = severity
+	out.selectedSeverities = selectedSeverities
 	out.uninitialized = len(out.initialized) == 0
 	return out, nil
 }
@@ -675,6 +722,39 @@ func canonicalSeverity(filter string, names []string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("unknown severity %q", filter)
+}
+
+func canonicalSeveritySelection(filter string, names []string) (string, []string, error) {
+	if !strings.HasPrefix(filter, "[") {
+		name, err := canonicalSeverity(filter, names)
+		if err != nil || name == "all" {
+			return name, []string{}, err
+		}
+		return name, []string{name}, nil
+	}
+	var requested []string
+	if err := json.Unmarshal([]byte(filter), &requested); err != nil || len(requested) == 0 {
+		return "", nil, fmt.Errorf("invalid severity selection")
+	}
+	selected := make([]string, 0, len(requested))
+	seen := map[string]bool{}
+	for _, item := range requested {
+		name, err := canonicalSeverity(item, names)
+		if err != nil {
+			return "", nil, err
+		}
+		if name == "all" {
+			return "", nil, fmt.Errorf("all severities cannot be combined with named severities")
+		}
+		if !seen[name] {
+			selected = append(selected, name)
+			seen[name] = true
+		}
+	}
+	if len(selected) == 1 {
+		return selected[0], selected, nil
+	}
+	return "multiple", selected, nil
 }
 
 func labelUnion(repos []RepoConfig, labels func(RepoConfig) []string) []string {
@@ -811,8 +891,16 @@ func canonical(name string, names []string) string {
 	return name
 }
 
-func severityMatches(got, filter string) bool {
-	return filter == "all" || strings.EqualFold(got, filter)
+func severityMatches(got string, filters []string) bool {
+	if len(filters) == 0 {
+		return true
+	}
+	for _, filter := range filters {
+		if strings.EqualFold(got, filter) {
+			return true
+		}
+	}
+	return false
 }
 
 type listedKey struct {

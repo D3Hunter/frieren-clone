@@ -23,11 +23,25 @@
   }
   main { max-width: 1320px; margin: 0 auto; padding: 32px 24px 64px; }
   header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 20px; }
+  header > div:first-child { min-width: 0; }
   .eyebrow { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
   h1 { margin: 2px 0 0; font-size: 36px; line-height: 1.1; letter-spacing: -0.04em; }
+  .sync-status { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.35; }
+  .sync-status-row { display: inline-block; }
   h2 { margin: 0 0 14px; font-size: 15px; letter-spacing: -0.02em; }
-  .filters { display: flex; gap: 10px; flex-wrap: wrap; }
-  label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+  .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 0 1 410px; min-width: 0; gap: 10px; }
+  .filters > * { min-width: 0; }
+  .filters select { width: 100%; min-width: 0; }
+  .severity-filter { position: relative; width: 100%; min-width: 0; }
+  .severity-filter summary { list-style: none; cursor: pointer; }
+  .severity-filter summary::-webkit-details-marker { display: none; }
+  .severity-filter summary::after { content: "⌄"; float: right; color: #624582; }
+  .severity-options { position: absolute; z-index: 10; top: calc(100% + 4px); right: 0; min-width: 100%; max-height: 280px; overflow-y: auto; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
+  .severity-options button { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
+  .severity-options button[aria-pressed="true"] { background: #f3eaf7; color: #624582; font-weight: 700; }
+  .severity-options button[aria-pressed="true"]::before { content: "✓ "; }
+  .severity-options button:hover { background: #f7f2ee; }
+  label, .filter-label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
   select {
     font: 14px/1.2 inherit;
     text-transform: none;
@@ -47,6 +61,7 @@
     min-width: 200px;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   }
+  .severity-filter summary { width: 100%; min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 550; letter-spacing: 0; line-height: 1.2; text-transform: none; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
   .banner {
     margin: 0 0 14px;
     padding: 12px 14px;
@@ -67,22 +82,25 @@
   .kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
   .kpi-open::before, .kpi-new::before { background: #624582; }
   .kpi-fixed::before { background: #bf6845; }
-  .kpi b, .sev b { display: block; font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
-  .kpi b { grid-column: 1; grid-row: 1 / 3; align-self: center; font-size: 38px; line-height: 1.05; }
+  .kpi .kpi-count, .sev b { display: block; font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
+  .kpi .kpi-count { grid-column: 1; grid-row: 1 / 3; align-self: center; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 38px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.04em; line-height: 1.05; text-align: left; cursor: pointer; }
+  .kpi .kpi-count:hover { color: #624582; }
+  .kpi .kpi-count:disabled { color: var(--muted); cursor: default; }
+  .kpi .kpi-count:focus-visible, .priority-chip:focus-visible { outline: 2px solid #624582; outline-offset: 3px; }
   .kpi span, .sev span { color: var(--muted); font-size: 13px; }
   .kpi span, .kpi .week-range { grid-column: 2; white-space: nowrap; }
   .kpi span { grid-row: 1; align-self: end; }
   .kpi .week-range { grid-row: 2; align-self: start; display: block; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
   .kpi-open span { grid-row: 1 / 3; align-self: center; }
   .kpi-open { justify-content: start; padding-left: 28px; }
-  .kpi-open b { font-size: clamp(44px, 5vw, 68px); }
+  .kpi-open .kpi-count { font-size: clamp(44px, 5vw, 68px); }
   .kpi .net-flow, .kpi .week-comparison { grid-column: 1 / -1; grid-row: auto; color: var(--muted); font-size: 12px; white-space: normal; }
   .kpi .net-flow { margin: 8px 0 0; color: #9c3659; font-weight: 700; }
   .kpi .net-flow.is-negative { color: #4d7a69; }
   .kpi .week-comparison { margin-top: 5px; }
   .kpi .priority-breakdown { grid-column: 1 / -1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 9px; }
   .priority-breakdown .priority-intro { color: var(--muted); font-size: 11px; white-space: nowrap; }
-  .priority-breakdown .priority-chip { padding: 2px 7px; border: 1px solid; border-radius: 6px; font-size: 11px; font-weight: 750; white-space: nowrap; }
+  .priority-breakdown .priority-chip { padding: 2px 7px; border: 1px solid; border-radius: 6px; font: inherit; font-size: 11px; font-weight: 750; white-space: nowrap; cursor: pointer; }
   .priority-chip.is-critical { background: #faedf4; border-color: #c591af; color: #7d2258; }
   .priority-chip.is-major { background: #fff0e8; border-color: #dca38b; color: #9e3f23; }
   .kpi-open .net-flow { padding-top: 8px; border-top: 1px solid var(--line); }
@@ -161,12 +179,44 @@
   .issue-severity { display: block; width: max-content; max-width: 100%; margin-top: 6px; padding: 2px 6px; border-left: 3px solid; border-radius: 3px; background: #f7f2ee; color: var(--muted); font-size: 11px; font-weight: 650; }
   .issue-owner { display: block; margin-top: 7px; color: var(--muted); font-size: 11px; }
   .issue-owner .owner-person { margin: 4px 8px 0 0; }
-  .ownership-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-  .ownership-count { min-width: 0; padding: 10px 12px; border-radius: 10px; background: #f7f2ee; }
-  .ownership-count b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
-  .ownership-count span { color: var(--muted); font-size: 12px; }
-  .ownership-owners { display: grid; gap: 8px; margin-top: 12px; }
-  .ownership-row { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 12px; }
+  #ownership-heading { margin-bottom: 10px; }
+  .ownership-counts, .ownership-owners { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ownership-count {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    padding: 4px 8px;
+    border-radius: 8px;
+    background: #f7f2ee;
+  }
+  .ownership-count b { font-size: 16px; font-variant-numeric: tabular-nums; }
+  .ownership-count span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .ownership-owners:not(:empty) { margin-top: 8px; }
+  .ownership-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 3px 6px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 13px;
+    color: inherit;
+    background: var(--surface);
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .ownership-row:hover { background: #f7f2ee; }
+  .ownership-row:focus-visible { outline: 2px solid #624582; outline-offset: 2px; }
+  .ownership-row b {
+    flex: none;
+    padding: 0 5px;
+    border-radius: 5px;
+    background: #f3eaf7;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
   .owner-person { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; gap: 6px; vertical-align: middle; }
   .owner-name { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; gap: 6px; overflow-wrap: anywhere; color: #624582; font-weight: 650; }
   .owner-name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
@@ -175,7 +225,7 @@
   .owner-avatar, .owner-avatar-fallback { flex: none; width: 20px; height: 20px; border-radius: 50%; }
   .owner-avatar-fallback { display: inline-grid; place-items: center; background: #e9dfd9; color: var(--ink); font-size: 11px; font-weight: 700; }
   .owner-avatar-fallback::before { content: attr(data-initial); }
-  .ownership-note, .ownership-empty { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
+  .ownership-note, .ownership-empty { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
   .trend-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; }
   .trend-grid .panel { margin-top: 0; min-width: 0; }
   .chart-scroll { overflow: hidden; padding-bottom: 4px; }
@@ -205,12 +255,14 @@
   [hidden] { display: none !important; }
   @media (max-width: 1049px) {
     .kpi { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
-    .kpi b, .kpi span, .kpi .week-range, .kpi-open span { grid-column: 1; grid-row: auto; }
+    .kpi .kpi-count, .kpi span, .kpi .week-range, .kpi-open span { grid-column: 1; grid-row: auto; }
   }
   @media (max-width: 720px) {
     header, .kpis, .trend-grid { display: grid; grid-template-columns: 1fr; }
     main { padding: 20px 14px 40px; }
-    .ownership-counts { grid-template-columns: 1fr; }
+    .filters { width: 100%; }
+    .filters select { padding-left: 9px; padding-right: 28px; background-position: right 8px center; }
+    .severity-filter summary { padding-left: 9px; padding-right: 9px; white-space: nowrap; }
     .kpi { justify-content: start; }
     .kpi:not(:last-child) { border-right: 0; border-bottom: 1px solid var(--line); }
     .severity-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -224,7 +276,7 @@
     #components td.num::before { content: attr(data-label); color: var(--muted); font-size: 11px; font-weight: 600; text-align: left; }
     .drawer { top: auto; bottom: 0; right: 0; left: 0; width: 100%; height: min(72vh, 640px); padding-bottom: max(16px, env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; }
     h1 { font-size: 26px; }
-    .kpi b { font-size: 32px; }
+    .kpi .kpi-count { font-size: 32px; }
   }
 </style>
 </head>
@@ -234,14 +286,18 @@
     <div>
       <p class="eyebrow">Issue stats</p>
       <h1>Bug backlog</h1>
+      <p id="sync-status" class="sync-status" aria-label="Data freshness" hidden></p>
     </div>
     <div class="filters">
       <label>Repo
         <select id="repo"><option value="all">All repos</option></select>
       </label>
-      <label>Severity
-        <select id="severity"><option value="all">All severities</option></select>
-      </label>
+      <div class="filter-label">Severity
+        <details id="severity-filter" class="severity-filter">
+          <summary id="severity">All severities</summary>
+          <div id="severity-options" class="severity-options" role="group" aria-label="Select severities"></div>
+        </details>
+      </div>
     </div>
   </header>
   <p id="pending" class="banner" hidden></p>
@@ -303,7 +359,7 @@
     <h2><span id="issue-name">Issues</span><span id="issue-count" class="count"></span></h2>
     <button id="issue-close" class="close" type="button">Close</button>
   </div>
-  <label class="drawer-set">Showing
+  <label id="issue-set-control" class="drawer-set">Showing
     <select id="issue-set">
       <option value="open">Open</option>
       <option value="new">New this week</option>
@@ -329,7 +385,11 @@ const repoSelect = document.getElementById("repo");
 const severitySelect = document.getElementById("severity");
 let currentSummary = null;
 let issueComponent = "";
+let issueOwnerLogin = "";
+let issueCardSelection = null;
 let componentButtons = new Map();
+let ownerButtons = new Map();
+let headlineButtons = new Map();
 const palette = ["#8e718f", "#78959c", "#bb8b70", "#8c9b72", "#a78378", "#7688a4", "#9e85a9", "#a49a86"];
 const neutralPalette = ["#8c8581", "#9c928d", "#78726e", "#aea39d", "#706a66", "#b9afa9"];
 const assignedComponentColors = new Map();
@@ -450,10 +510,59 @@ function fillRepos(repos, selected) {
   if (repoSelect.value === "") repoSelect.value = "all";
 }
 
+const syncTimeFormat = new Intl.DateTimeFormat(undefined, {
+  year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short",
+});
+function formatSyncTime(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : syncTimeFormat.format(date);
+}
+function renderSyncStatus(summary) {
+  const status = document.getElementById("sync-status");
+  const repos = (summary.repos || []).filter(function (repo) { return summary.repo === "all" || repo.name === summary.repo; });
+  status.replaceChildren();
+  repos.forEach(function (repo) {
+    const row = document.createElement("span");
+    row.className = "sync-status-row";
+    row.textContent = repo.name + (repo.initialized_at ? " · Initialized " + formatSyncTime(repo.initialized_at) : " · Not initialized")
+      + (repo.initialized ? " · Last sync " + formatSyncTime(repo.last_sync_at) : "");
+    status.append(row);
+  });
+  status.hidden = repos.length === 0;
+}
+
 function fillSeverities(names, selected) {
-  severitySelect.replaceChildren(option("all", "All severities"));
-  names.forEach(function (name) { severitySelect.appendChild(option(name, labelName(name))); });
-  severitySelect.value = selected && names.indexOf(selected) >= 0 ? selected : "all";
+  const chosen = Array.isArray(selected) ? selected : selected && selected !== "all" ? [selected] : [];
+  const valid = chosen.filter(function (name) { return names.includes(name); });
+  severitySelect.value = valid.length > 1 ? JSON.stringify(valid) : valid[0] || "all";
+  severitySelect.textContent = valid.length ? valid.map(labelName).join(", ") : "All severities";
+  const options = document.getElementById("severity-options");
+  options.replaceChildren();
+  [["all", "All severities"]].concat(names.map(function (name) { return [name, labelName(name)]; }))
+    .forEach(function (entry) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = entry[1];
+      button.setAttribute("aria-pressed", entry[0] === "all" ? String(valid.length === 0) : String(valid.includes(entry[0])));
+      button.addEventListener("click", function () {
+        const next = entry[0] === "all" ? [] : valid.includes(entry[0])
+          ? valid.filter(function (name) { return name !== entry[0]; }) : valid.concat(entry[0]);
+        fillSeverities(names, next);
+        load(false);
+      });
+      options.appendChild(button);
+    });
+}
+
+function selectedSeverityNames(summary) {
+  if (Array.isArray(summary.selected_severities)) return summary.selected_severities;
+  return summary.severity && summary.severity !== "all" ? [summary.severity] : [];
+}
+
+function requestedSeverityNames() {
+  const value = severitySelect.value || "all";
+  return value.startsWith("[") ? JSON.parse(value) : value === "all" ? [] : [value];
 }
 
 function renderOpenNote(summary) {
@@ -497,13 +606,13 @@ function visibleMovementWeeks(weeks, fullHistory, viewportWidth) {
 }
 
 function priorityBreakdown(summary, kind, total) {
-  if ((summary.severity && summary.severity !== "all") || !Number.isFinite(total)) return null;
+  if (selectedSeverityNames(summary).length || !Number.isFinite(total)) return null;
   const counts = kind === "open"
     ? (summary.severity_open || []).map(function (item) { return [item.severity, item.open]; })
     : Object.entries(summary[kind + "_by_severity"] || {});
   const priorities = ["critical", "major"].map(function (priority) {
     const found = counts.find(function (item) { return labelName(item[0]).toLowerCase() === priority; });
-    return found ? { name: priority, count: found[1] } : null;
+    return found ? { name: priority, severity: found[0], count: found[1] } : null;
   }).filter(function (item) { return item && Number.isFinite(item.count) && item.count >= 0; });
   if (!priorities.length || priorities.reduce(function (sum, item) { return sum + item.count; }, 0) > total) return null;
   const breakdown = document.createElement("div");
@@ -513,9 +622,13 @@ function priorityBreakdown(summary, kind, total) {
   intro.textContent = "Includes";
   breakdown.appendChild(intro);
   priorities.forEach(function (item) {
-    const chip = document.createElement("small");
+    const chip = document.createElement("button");
     chip.className = "priority-chip is-" + item.name;
+    chip.type = "button";
     chip.textContent = formatCount(item.count) + " " + item.name[0].toUpperCase() + item.name.slice(1);
+    chip.setAttribute("aria-label", "Show " + kind + " " + item.name + " bugs");
+    chip.addEventListener("click", function () { openHeadlineIssues(kind, item.severity); });
+    headlineButtons.set(kind + "/" + item.severity, chip);
     breakdown.appendChild(chip);
   });
   return breakdown;
@@ -524,15 +637,22 @@ function priorityBreakdown(summary, kind, total) {
 function renderCards(summary) {
   const totals = document.getElementById("totals");
   totals.replaceChildren();
+  headlineButtons = new Map();
   [["open bugs", summary.existing_open, "kpi kpi-open", false], ["new this week", summary.new_this_week, "kpi kpi-new", true], ["fixed this week", summary.fixed_this_week, "kpi kpi-fixed", true]].forEach(function (pair) {
     const card = document.createElement("div");
     card.className = pair[2];
-    const value = document.createElement("b");
+    const kind = pair[2] === "kpi kpi-open" ? "open" : pair[2] === "kpi kpi-new" ? "new" : "fixed";
+    const value = document.createElement("button");
+    value.className = "kpi-count";
+    value.type = "button";
     value.textContent = formatCount(pair[1]);
+    value.disabled = !Number.isFinite(pair[1]);
+    value.setAttribute("aria-label", "Show " + pair[0] + " issue list");
+    value.addEventListener("click", function () { openHeadlineIssues(kind, ""); });
+    headlineButtons.set(kind + "/", value);
     const label = document.createElement("span");
     label.textContent = pair[0];
     card.append(value, label);
-    const kind = pair[2] === "kpi kpi-open" ? "open" : pair[2] === "kpi kpi-new" ? "new" : "fixed";
     const breakdown = priorityBreakdown(summary, kind, pair[1]);
     if (breakdown) card.appendChild(breakdown);
     if (pair[2] === "kpi kpi-open") {
@@ -564,6 +684,15 @@ function renderCards(summary) {
 
 }
 
+function openHeadlineIssues(kind, severity) {
+  issueComponent = "";
+  issueOwnerLogin = "";
+  issueCardSelection = { kind: kind, severity: severity };
+  renderTable(currentSummary);
+  renderIssues();
+  document.getElementById("issue-close").focus();
+}
+
 function renderTable(summary) {
   const body = document.getElementById("components");
   body.replaceChildren();
@@ -573,6 +702,8 @@ function renderTable(summary) {
     const tr = document.createElement("tr");
     tr.addEventListener("click", function () {
       issueComponent = row.component;
+      issueOwnerLogin = "";
+      issueCardSelection = null;
       renderTable(summary);
       renderIssues();
       document.getElementById("issue-close").focus();
@@ -643,7 +774,7 @@ function issueAnchor(text, url) {
   return link;
 }
 
-function ownerPerson(person) {
+function ownerPerson(person, profileLink = true) {
   const item = document.createElement("span");
   item.className = "owner-person";
   function fallbackAvatar() {
@@ -655,9 +786,9 @@ function ownerPerson(person) {
     return avatar;
   }
   const validLogin = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(person.login || "");
-  const name = document.createElement(validLogin ? "a" : "span");
+  const name = document.createElement(validLogin && profileLink ? "a" : "span");
   name.className = "owner-name";
-  if (validLogin) {
+  if (validLogin && profileLink) {
     name.href = "https:" + "//github.com/" + person.login;
     name.target = "_blank";
     name.rel = "noopener";
@@ -687,7 +818,7 @@ function renderOwnership(summary) {
   const empty = document.getElementById("ownership-empty");
   const note = document.getElementById("ownership-note");
   counts.replaceChildren();
-  [["GitHub assigned", "github_assigned"], ["PR author fallback", "pr_author_fallback"],
+  [["GitHub assigned", "github_assigned"], ["Linked PR author", "pr_author_fallback"],
     ["No owner", "no_owner"]].forEach(function (entry) {
     const card = document.createElement("div");
     card.className = "ownership-count";
@@ -699,13 +830,26 @@ function renderOwnership(summary) {
     counts.appendChild(card);
   });
   owners.replaceChildren();
-  (ownership ? ownership.top_owners || [] : []).slice(0, 5).forEach(function (person) {
-    const row = document.createElement("div");
+  ownerButtons = new Map();
+  (ownership ? ownership.top_owners || [] : []).slice(0, 10).forEach(function (person) {
+    const row = document.createElement("button");
     row.className = "ownership-row";
+    row.type = "button";
+    row.setAttribute("aria-label", "Show open bugs owned by @" + person.login);
+    row.addEventListener("click", function () {
+      issueComponent = "";
+      issueOwnerLogin = person.login;
+      issueCardSelection = null;
+      document.getElementById("issue-set").value = "open";
+      renderTable(summary);
+      renderIssues();
+      document.getElementById("issue-close").focus();
+    });
     const count = document.createElement("b");
     count.textContent = formatCount(person.count);
-    row.append(ownerPerson(person), count);
+    row.append(ownerPerson(person, false), count);
     owners.appendChild(row);
+    ownerButtons.set(person.login.toLowerCase(), row);
   });
   empty.hidden = !ownership || owners.children.length > 0;
   empty.textContent = empty.hidden ? "" : "No owners in this selection";
@@ -720,23 +864,35 @@ function issueOwner(issue) {
   // A missing array comes from a legacy scan; an explicit empty array confirms no owner.
   const assignees = issue.assignees;
   const authors = issue.pr_authors;
-  let people = [];
-  if (Array.isArray(assignees) && assignees.length > 0) {
-    line.textContent = "Assigned: ";
-    people = assignees;
-  } else if (assignees == null || authors == null) {
+  if (!Array.isArray(assignees) || !Array.isArray(authors)) {
     line.textContent = "Assignment not synced";
-  } else if (authors.length > 0) {
-    line.textContent = "PR author via linked PR: ";
-    people = authors;
-  } else {
-    line.textContent = "Unassigned";
+    return line;
   }
+  const people = issueOwners(issue);
+  line.textContent = people.length === 0 ? "Unassigned"
+    : people === authors ? "PR author via linked PR: " : "Assigned: ";
   people.forEach(function (person, index) {
     if (index > 0) line.appendChild(document.createTextNode(", "));
     line.appendChild(ownerPerson(person));
   });
   return line;
+}
+
+function issueOwners(issue) {
+  const assignees = issue.assignees;
+  const authors = issue.pr_authors;
+  if (!Array.isArray(assignees) || !Array.isArray(authors)) return [];
+  if (authors.length > 0 && !sameOwnerLogins(assignees, authors)) return authors;
+  return assignees;
+}
+
+function sameOwnerLogins(first, second) {
+  const logins = function (people) {
+    return new Set(people.map(function (person) { return (person.login || "").toLowerCase(); }).filter(Boolean));
+  };
+  const left = logins(first);
+  const right = logins(second);
+  return left.size === right.size && [...left].every(function (login) { return right.has(login); });
 }
 
 function renderIssues() {
@@ -745,6 +901,8 @@ function renderIssues() {
   // A data refresh can close the drawer without a click, so focus must leave its hidden controls.
   const wasOpen = !panel.hidden;
   if (!summary || !summary.initialized) {
+    issueOwnerLogin = "";
+    issueCardSelection = null;
     panel.hidden = true;
     document.getElementById("issue-backdrop").hidden = true;
     document.getElementById("main").inert = false;
@@ -754,26 +912,44 @@ function renderIssues() {
   }
   const known = summary.components.some(function (row) { return row.component === issueComponent; });
   const missingSelectedComponent = !known && issueComponent !== "";
+  const ownerKnown = ownerButtons.has(issueOwnerLogin.toLowerCase()) && (summary.issues || []).some(function (issue) {
+    return issue.open && issueOwners(issue).some(function (person) {
+      return person.login.toLowerCase() === issueOwnerLogin.toLowerCase();
+    });
+  });
+  const missingSelectedOwner = issueOwnerLogin !== "" && !ownerKnown;
+  const missingSelectedCard = issueCardSelection !== null
+    && !headlineButtons.has(issueCardSelection.kind + "/" + issueCardSelection.severity);
   if (missingSelectedComponent) {
     issueComponent = "";
     renderTable(summary);
   }
-  const open = issueComponent !== "";
+  if (missingSelectedOwner) issueOwnerLogin = "";
+  if (missingSelectedCard) issueCardSelection = null;
+  const open = issueComponent !== "" || issueOwnerLogin !== "" || issueCardSelection !== null;
   panel.hidden = !open;
   document.getElementById("issue-backdrop").hidden = !open;
   document.getElementById("main").inert = open;
+  document.getElementById("issue-set-control").hidden = issueOwnerLogin !== "" || issueCardSelection !== null;
   const body = document.getElementById("issues");
   if (!open) {
     body.replaceChildren();
-    if (wasOpen && missingSelectedComponent) repoSelect.focus();
+    if (wasOpen && (missingSelectedComponent || missingSelectedOwner || missingSelectedCard)) repoSelect.focus();
     return;
   }
-  document.getElementById("issue-name").textContent = labelName(issueComponent);
-  const set = document.getElementById("issue-set").value || "open";
+  const cardName = issueCardSelection && { open: "Open bugs", new: "New this week", fixed: "Fixed this week" }[issueCardSelection.kind];
+  document.getElementById("issue-name").textContent = issueOwnerLogin ? "@" + issueOwnerLogin
+    : issueCardSelection ? cardName + (issueCardSelection.severity ? " · " + labelName(issueCardSelection.severity) : "")
+      : labelName(issueComponent);
+  const set = issueCardSelection ? issueCardSelection.kind : issueOwnerLogin ? "open" : document.getElementById("issue-set").value || "open";
   const shown = (summary.issues || []).filter(function (issue) {
     if (set === "open" && !issue.open) return false;
     if (set === "new" && !issue.new) return false;
     if (set === "fixed" && !issue.fixed) return false;
+    if (issueCardSelection) return !issueCardSelection.severity || issue.severity === issueCardSelection.severity;
+    if (issueOwnerLogin) return issueOwners(issue).some(function (person) {
+      return person.login.toLowerCase() === issueOwnerLogin.toLowerCase();
+    });
     return issue.components.indexOf(issueComponent) >= 0;
   });
   document.getElementById("issue-count").textContent = formatCount(shown.length);
@@ -1086,8 +1262,9 @@ function renderCurrentSeverity(summary) {
   const entries = summary.severity_open.map(function (item) { return { name: item.severity, count: item.open }; });
   if (complete) entries.push({ name: "No severity", count: current.without_severity });
   const total = complete ? entries.reduce(function (sum, item) { return sum + item.count; }, 0) : null;
+  const selectedNames = selectedSeverityNames(summary);
   context.textContent = "All severities for selected repos"
-    + (summary.severity && summary.severity !== "all" ? " · " + labelName(summary.severity) + " selected" : "")
+    + (selectedNames.length ? " · " + selectedNames.map(labelName).join(", ") + " selected" : "")
     + (complete ? "" : ". Complete current mix unavailable until a current-week sync. Named counts are shown where known.");
   totalLabel.textContent = complete ? formatCount(total) + " open bugs" : "";
   mix.replaceChildren();
@@ -1105,7 +1282,7 @@ function renderCurrentSeverity(summary) {
     // Severity names can be namespaced (for example severity/major) in live summaries.
     const severityName = labelName(item.name).toLowerCase();
     card.className = "sev" + (severityName === "major" || severityName === "critical" ? " is-" + severityName : "")
-      + (summary.severity === item.name ? " is-selected" : "");
+      + (selectedNames.includes(item.name) ? " is-selected" : "");
     const mark = document.createElement("div");
     mark.className = "mark";
     mark.style.background = severityColor(item.name);
@@ -1174,7 +1351,8 @@ function renderSeverity(summary) {
   }));
   const chart = chartFrame("severity-chart", weeks, 238, 22, 190, maximum);
   series.forEach(function (item) {
-    const selected = summary.severity === "all" || summary.severity === item.name;
+    const selectedNames = selectedSeverityNames(summary);
+    const selected = selectedNames.length === 0 || selectedNames.includes(item.name);
     let previous = null;
     weeks.forEach(function (week, index) {
       // A null snapshot means unavailable data, so no line may bridge this week.
@@ -1215,6 +1393,7 @@ async function load(repoChanged) {
       }
       pending.hidden = false;
       pending.textContent = message;
+      document.getElementById("sync-status").hidden = true;
       return;
     }
     summary = await response.json();
@@ -1223,9 +1402,11 @@ async function load(repoChanged) {
     if (version !== loadVersion) return;
     pending.hidden = false;
     pending.textContent = "Could not load issue stats. Check the server and try another selection.";
+    document.getElementById("sync-status").hidden = true;
     return;
   }
   fillRepos(summary.repos, summary.repo);
+  renderSyncStatus(summary);
   if (!summary.initialized) {
     currentSummary = null;
     issueComponent = "";
@@ -1239,11 +1420,12 @@ async function load(repoChanged) {
     return;
   }
   const names = summary.severity_open.map(function (item) { return item.severity; });
-  if ((severitySelect.value || "all") !== "all" && names.indexOf(severitySelect.value) < 0) {
-    severitySelect.value = "all";
+  const validRequested = requestedSeverityNames().filter(function (name) { return names.includes(name); });
+  if (validRequested.length !== requestedSeverityNames().length) {
+    fillSeverities(names, validRequested);
     return load();
   }
-  fillSeverities(names, summary.severity);
+  fillSeverities(names, selectedSeverityNames(summary));
   pending.hidden = summary.repos_needing_init.length === 0;
   if (summary.repos_needing_init.length > 0) {
     pending.textContent = "Still need init: " + summary.repos_needing_init.join(", ");
@@ -1289,6 +1471,10 @@ document.getElementById("severity-history").addEventListener("click", function (
   severityHistoryExpanded = !severityHistoryExpanded;
   if (currentSummary) renderSeverity(currentSummary);
 });
+document.addEventListener("click", function (event) {
+  const menu = document.getElementById("severity-filter");
+  if (!event.composedPath().includes(menu)) menu.open = false;
+});
 window.addEventListener("resize", function () {
   if (!currentSummary || !currentSummary.initialized) return;
   renderMovement(currentSummary);
@@ -1299,20 +1485,26 @@ document.getElementById("issue-set").addEventListener("change", function () {
 });
 function closeIssues() {
   const previous = issueComponent;
+  const previousOwner = issueOwnerLogin.toLowerCase();
+  const previousCard = issueCardSelection;
   issueComponent = "";
+  issueOwnerLogin = "";
+  issueCardSelection = null;
   hideTip();
   if (currentSummary) {
     renderTable(currentSummary);
     renderIssues();
   }
-  const button = componentButtons.get(previous);
+  const button = previousCard ? headlineButtons.get(previousCard.kind + "/" + previousCard.severity)
+    : previousOwner ? ownerButtons.get(previousOwner) : componentButtons.get(previous);
   if (button) button.focus();
 }
 document.getElementById("issue-close").addEventListener("click", closeIssues);
 document.getElementById("issue-backdrop").addEventListener("click", closeIssues);
 document.addEventListener("keydown", function (event) {
+  if (event.key === "Escape") document.getElementById("severity-filter").open = false;
   const panel = document.getElementById("issue-panel");
-  if (!issueComponent || panel.hidden) return;
+  if ((!issueComponent && !issueOwnerLogin && !issueCardSelection) || panel.hidden) return;
   if (event.key === "Escape") {
     closeIssues();
     return;
