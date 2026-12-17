@@ -185,6 +185,10 @@ func (c *GitHubClient) fetchClosingPRs(ctx context.Context, query string) (closi
 		}
 		// GraphQL can report a rate limit in HTTP 200 while returning no usable data.
 		waits++
+		if waits >= 3 {
+			// There is no next request to delay after the last allowed response.
+			return closingResponse{}, fmt.Errorf("github graphql rate limit exhausted")
+		}
 		delay := retryDelay(resp, c.now())
 		if delay <= 0 {
 			// A reset timestamp at the current second must not create a tight retry loop.
@@ -193,9 +197,6 @@ func (c *GitHubClient) fetchClosingPRs(ctx context.Context, query string) (closi
 		c.logger.Info("github graphql rate limit", zap.Int("status", resp.StatusCode), zap.Duration("delay", delay))
 		if err := c.waitGraphQL(ctx, delay); err != nil {
 			return closingResponse{}, fmt.Errorf("github graphql rate limit wait: %w", err)
-		}
-		if waits >= 3 {
-			return closingResponse{}, fmt.Errorf("github graphql rate limit exhausted")
 		}
 	}
 }

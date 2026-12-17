@@ -160,7 +160,7 @@ func TestLinkedPRAuthorRetries(t *testing.T) {
 		}
 	})
 
-	t.Run("429 exhausts three wait budget", func(t *testing.T) {
+	t.Run("429 exhausts three attempt budget", func(t *testing.T) {
 		calls := 0
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls++
@@ -172,7 +172,28 @@ func TestLinkedPRAuthorRetries(t *testing.T) {
 		var waits []time.Duration
 		client.wait = func(d time.Duration) { waits = append(waits, d) }
 		_, err := client.LinkedPRAuthor(context.Background(), "acme/widgets", []int{1})
-		if err == nil || !strings.Contains(err.Error(), "rate limit") || calls != 3 || !reflect.DeepEqual(waits, []time.Duration{time.Second, time.Second, time.Second}) {
+		if err == nil || !strings.Contains(err.Error(), "rate limit") || calls != 3 || !reflect.DeepEqual(waits, []time.Duration{time.Second, time.Second}) {
+			t.Fatalf("calls=%d waits=%v err=%v", calls, waits, err)
+		}
+	})
+
+	t.Run("terminal rate limit does not wait for a long reset", func(t *testing.T) {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if calls == 3 {
+				w.Header().Set("Retry-After", "3600")
+			} else {
+				w.Header().Set("Retry-After", "0")
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer server.Close()
+		client := testGitHubClient(t, server.URL, time.Now())
+		var waits []time.Duration
+		client.wait = func(d time.Duration) { waits = append(waits, d) }
+		_, err := client.LinkedPRAuthor(context.Background(), "acme/widgets", []int{1})
+		if err == nil || !strings.Contains(err.Error(), "rate limit") || calls != 3 || !reflect.DeepEqual(waits, []time.Duration{time.Second, time.Second}) {
 			t.Fatalf("calls=%d waits=%v err=%v", calls, waits, err)
 		}
 	})
