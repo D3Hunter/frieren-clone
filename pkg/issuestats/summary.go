@@ -60,15 +60,32 @@ type ComponentSummary struct {
 // current-week counts include it. Components use the same names as the
 // component table.
 type ListedIssue struct {
-	Repo       string   `json:"repo"`
-	Number     int      `json:"number"`
-	Title      string   `json:"title"`
-	URL        string   `json:"url"`
-	Severity   string   `json:"severity"`
-	Components []string `json:"components"`
-	Open       bool     `json:"open"`
-	New        bool     `json:"new"`
-	Fixed      bool     `json:"fixed"`
+	Repo       string       `json:"repo"`
+	Number     int          `json:"number"`
+	Title      string       `json:"title"`
+	URL        string       `json:"url"`
+	Severity   string       `json:"severity"`
+	Components []string     `json:"components"`
+	Assignees  []GitHubUser `json:"assignees"`
+	PRAuthors  []GitHubUser `json:"pr_authors"`
+	Open       bool         `json:"open"`
+	New        bool         `json:"new"`
+	Fixed      bool         `json:"fixed"`
+}
+
+// OwnerCount is one person's count of selected open issues.
+type OwnerCount struct {
+	Login     string `json:"login"`
+	AvatarURL string `json:"avatar_url"`
+	Count     int    `json:"count"`
+}
+
+// OwnershipSummary divides selected open issues by ownership source and ranks people.
+type OwnershipSummary struct {
+	GitHubAssigned   int          `json:"github_assigned"`
+	PRAuthorFallback int          `json:"pr_author_fallback"`
+	NoOwner          int          `json:"no_owner"`
+	TopOwners        []OwnerCount `json:"top_owners"`
 }
 
 // WeekSummary is one stacked week of new and fixed counts by component.
@@ -100,6 +117,7 @@ type Summary struct {
 	ReposNeedingInit []string           `json:"repos_needing_init"`
 	Repos            []RepoStatus       `json:"repos"`
 	ExistingOpen     *int               `json:"existing_open"`
+	Ownership        *OwnershipSummary  `json:"ownership"`
 	NewThisWeek      int                `json:"new_this_week"`
 	FixedThisWeek    int                `json:"fixed_this_week"`
 	NewBySeverity    map[string]int     `json:"new_by_severity"`
@@ -148,6 +166,7 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 	current := WeekContaining(now, cfg.Location, cfg.Weekday)
 	issuesByRepo := indexIssues(rows.Issues)
 	snapshots := map[string][]Issue{}
+	snapshotKnown := map[string]bool{}
 	openKnown := true
 	for _, repo := range selected.initialized {
 		found, known, err := snapshotIssues(repo, current.Key, rows, issuesByRepo[repo.Name])
@@ -157,9 +176,28 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 		if !known {
 			openKnown = false
 		}
+		snapshotKnown[repo.Name] = known
 		snapshots[repo.Name] = found
 	}
 	linkedKnown := openKnown
+	ownershipKnown := openKnown
+	for _, repo := range selected.initialized {
+		stats, ok := findStats(rows.Stats[repo.Name], current.Key)
+		if !ok || !stats.OwnershipRecorded {
+			// Legacy snapshots have no reliable ownership status, even when empty.
+			ownershipKnown = false
+			continue
+		}
+		if !snapshotKnown[repo.Name] {
+			return Summary{}, fmt.Errorf("repo %s week %s has ownership marker without a known open snapshot", repo.Name, current.Key)
+		}
+		for _, issue := range snapshots[repo.Name] {
+			if issue.Assignees == nil || issue.PRAuthor == nil {
+				// A completed snapshot promises both arrays, including known-empty arrays.
+				return Summary{}, fmt.Errorf("repo %s week %s snapshot issue %d has incomplete ownership arrays", repo.Name, current.Key, issue.Number)
+			}
+		}
+	}
 	linkedByRepo := map[string]map[int]bool{}
 	for _, repo := range selected.initialized {
 		stats, ok := findStats(rows.Stats[repo.Name], current.Key)
@@ -201,6 +239,10 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 	componentLinked := map[string]int{}
 	openBySeverity := map[string]map[string]int{}
 	list := &listBuilder{}
+	ownerCounts := map[string]*OwnerCount{}
+	if ownershipKnown {
+		summary.Ownership = &OwnershipSummary{TopOwners: []OwnerCount{}}
+	}
 	for _, name := range selected.components {
 		openBySeverity[name] = zeroCounts(selected.severities)
 	}
@@ -215,6 +257,35 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 				if severityMatches(severity, selected.severity) {
 					total++
 					list.record(repo, issue, selected, "open")
+					if ownershipKnown {
+						owners := issue.Assignees
+						switch {
+						case len(owners) > 0:
+							summary.Ownership.GitHubAssigned++
+						case len(issue.PRAuthor) > 0:
+							summary.Ownership.PRAuthorFallback++
+							owners = issue.PRAuthor
+						default:
+							summary.Ownership.NoOwner++
+						}
+						seen := map[string]bool{}
+						for _, owner := range owners {
+							key := strings.ToLower(owner.Login)
+							if key == "" || seen[key] {
+								continue
+							}
+							seen[key] = true
+							count := ownerCounts[key]
+							if count == nil {
+								count = &OwnerCount{Login: owner.Login, AvatarURL: owner.AvatarURL}
+								ownerCounts[key] = count
+							}
+							if count.AvatarURL == "" {
+								count.AvatarURL = owner.AvatarURL
+							}
+							count.Count++
+						}
+					}
 					for _, component := range componentNames(issue, repo, selected.components) {
 						componentOpen[component]++
 						if linkedKnown && linkedByRepo[repo.Name][issue.Number] {
@@ -228,6 +299,25 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 			}
 		}
 		summary.ExistingOpen = &total
+	}
+	if ownershipKnown {
+		for _, owner := range ownerCounts {
+			summary.Ownership.TopOwners = append(summary.Ownership.TopOwners, *owner)
+		}
+		sort.Slice(summary.Ownership.TopOwners, func(i, j int) bool {
+			owners := summary.Ownership.TopOwners
+			if owners[i].Count != owners[j].Count {
+				return owners[i].Count > owners[j].Count
+			}
+			left, right := strings.ToLower(owners[i].Login), strings.ToLower(owners[j].Login)
+			if left != right {
+				return left < right
+			}
+			return owners[i].Login < owners[j].Login
+		})
+		if len(summary.Ownership.TopOwners) > 5 {
+			summary.Ownership.TopOwners = summary.Ownership.TopOwners[:5]
+		}
 	}
 	for _, name := range selected.severities {
 		item := SeverityOpen{Severity: name}
@@ -756,6 +846,12 @@ func (b *listBuilder) record(repo RepoConfig, issue Issue, selected selection, k
 		}
 		b.byKey[key] = item
 		b.keys = append(b.keys, key)
+	}
+	if item.Assignees == nil && issue.Assignees != nil {
+		item.Assignees = append([]GitHubUser{}, issue.Assignees...)
+	}
+	if item.PRAuthors == nil && issue.PRAuthor != nil {
+		item.PRAuthors = append([]GitHubUser{}, issue.PRAuthor...)
 	}
 	switch kind {
 	case "open":

@@ -7,6 +7,183 @@ import (
 	"time"
 )
 
+func TestSummarizeOwnershipCoverageFiltersAndIdentity(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	owners := map[int]struct{ assignees, authors []GitHubUser }{
+		1:  {[]GitHubUser{{Login: "Alice", AvatarURL: "alice.png"}, {Login: "Bob", AvatarURL: "bob.png"}}, []GitHubUser{}},
+		2:  {[]GitHubUser{}, []GitHubUser{{Login: "alice", AvatarURL: "alice.png"}}},
+		3:  {[]GitHubUser{}, []GitHubUser{}},
+		4:  {[]GitHubUser{{Login: "Bob", AvatarURL: "bob.png"}}, []GitHubUser{}},
+		10: {[]GitHubUser{}, []GitHubUser{{Login: "Alice", AvatarURL: "alice.png"}, {Login: "Eve", AvatarURL: "eve.png"}, {Login: "Eve", AvatarURL: "eve.png"}}},
+	}
+	for repo, issues := range rows.Issues {
+		for i := range issues {
+			issues[i].Assignees = []GitHubUser{}
+			issues[i].PRAuthor = []GitHubUser{}
+			if owner, ok := owners[issues[i].Number]; ok {
+				issues[i].Assignees, issues[i].PRAuthor = owner.assignees, owner.authors
+			}
+		}
+		rows.Issues[repo] = issues
+	}
+	for repo, stats := range rows.Stats {
+		stats[0].OwnershipRecorded = true
+		rows.Stats[repo] = stats
+	}
+	for _, tc := range []struct {
+		repo, severity              string
+		assigned, fallback, noOwner int
+		owners                      []OwnerCount
+	}{
+		{"all", "all", 2, 2, 1, []OwnerCount{{Login: "Alice", AvatarURL: "alice.png", Count: 3}, {Login: "Bob", AvatarURL: "bob.png", Count: 2}, {Login: "Eve", AvatarURL: "eve.png", Count: 1}}},
+		{"owner/a", "all", 2, 1, 1, []OwnerCount{{Login: "Alice", AvatarURL: "alice.png", Count: 2}, {Login: "Bob", AvatarURL: "bob.png", Count: 2}}},
+		{"all", "major", 1, 0, 0, []OwnerCount{{Login: "Alice", AvatarURL: "alice.png", Count: 1}, {Login: "Bob", AvatarURL: "bob.png", Count: 1}}},
+		{"owner/b", "critical", 0, 1, 0, []OwnerCount{{Login: "Alice", AvatarURL: "alice.png", Count: 1}, {Login: "Eve", AvatarURL: "eve.png", Count: 1}}},
+	} {
+		got, err := Summarize(cfg, tc.repo, tc.severity, now, rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Ownership == nil || got.Ownership.GitHubAssigned != tc.assigned || got.Ownership.PRAuthorFallback != tc.fallback || got.Ownership.NoOwner != tc.noOwner {
+			t.Fatalf("%s/%s ownership = %+v", tc.repo, tc.severity, got.Ownership)
+		}
+		if got.ExistingOpen == nil || tc.assigned+tc.fallback+tc.noOwner != *got.ExistingOpen || !reflect.DeepEqual(got.Ownership.TopOwners, tc.owners) {
+			t.Fatalf("%s/%s open=%v owners=%+v", tc.repo, tc.severity, got.ExistingOpen, got.Ownership.TopOwners)
+		}
+	}
+	got, err := Summarize(cfg, "all", "all", now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Ownership struct {
+			GitHubAssigned   int `json:"github_assigned"`
+			PRAuthorFallback int `json:"pr_author_fallback"`
+			NoOwner          int `json:"no_owner"`
+			TopOwners        []struct {
+				Login     string `json:"login"`
+				AvatarURL string `json:"avatar_url"`
+				Count     int    `json:"count"`
+			} `json:"top_owners"`
+		} `json:"ownership"`
+		Issues []struct {
+			Number    int          `json:"number"`
+			Assignees []GitHubUser `json:"assignees"`
+			PRAuthors []GitHubUser `json:"pr_authors"`
+		} `json:"issues"`
+	}
+	body, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Ownership.GitHubAssigned != 2 || payload.Ownership.PRAuthorFallback != 2 || payload.Ownership.NoOwner != 1 || len(payload.Ownership.TopOwners) != 3 || payload.Ownership.TopOwners[0].AvatarURL != "alice.png" {
+		t.Fatalf("ownership JSON = %s", body)
+	}
+	for _, listed := range payload.Issues {
+		if listed.Number == 1 && (len(listed.Assignees) != 2 || listed.PRAuthors == nil) {
+			t.Fatalf("listed issue 1 = %+v", listed)
+		}
+	}
+}
+
+func TestSummarizeOwnershipTopFiveTieOrder(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	rows.Snapshots["owner/a"] = nil
+	rows.Stats["owner/a"][0].OpenCount = intPtr(6)
+	rows.Stats["owner/a"][0].OwnershipRecorded = true
+	for i, login := range []string{"Zulu", "Echo", "Delta", "Charlie", "Beta", "Aaron"} {
+		issue := issue(100+i, "major")
+		issue.Assignees = []GitHubUser{{Login: login}}
+		issue.PRAuthor = []GitHubUser{}
+		rows.Issues["owner/a"] = append(rows.Issues["owner/a"], issue)
+		rows.Snapshots["owner/a"] = append(rows.Snapshots["owner/a"], StoredSnapshot{WeekStart: "2026-12-11", Number: issue.Number})
+	}
+	got, err := Summarize(cfg, "owner/a", "all", now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Ownership == nil || len(got.Ownership.TopOwners) != 5 {
+		t.Fatalf("owners = %+v", got.Ownership)
+	}
+	for i, want := range []string{"Aaron", "Beta", "Charlie", "Delta", "Echo"} {
+		if got.Ownership.TopOwners[i].Login != want {
+			t.Fatalf("top owner %d = %+v", i, got.Ownership.TopOwners)
+		}
+	}
+}
+
+func TestSummarizeOwnershipEmptyAndUnknown(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	legacy, err := Summarize(cfg, "all", "all", now, rows)
+	if err != nil || legacy.Ownership != nil {
+		t.Fatalf("legacy ownership=%+v err=%v", legacy.Ownership, err)
+	}
+	rows.Stats["owner/a"][0].OwnershipRecorded = true
+	for i := range rows.Issues["owner/a"] {
+		rows.Issues["owner/a"][i].Assignees = []GitHubUser{}
+		rows.Issues["owner/a"][i].PRAuthor = []GitHubUser{}
+	}
+	mixed, err := Summarize(cfg, "all", "all", now, rows)
+	if err != nil || mixed.Ownership != nil {
+		t.Fatalf("mixed ownership=%+v err=%v", mixed.Ownership, err)
+	}
+	rows.Stats["owner/b"][0].OpenCount = nil
+	mixed, err = Summarize(cfg, "all", "all", now, rows)
+	if err != nil || mixed.Ownership != nil {
+		t.Fatalf("mixed unknown open ownership=%+v err=%v", mixed.Ownership, err)
+	}
+	rows.Snapshots["owner/a"] = nil
+	rows.Stats["owner/a"][0].OpenCount = intPtr(0)
+	empty, err := Summarize(cfg, "owner/a", "all", now, rows)
+	if err != nil || empty.Ownership == nil || empty.Ownership.GitHubAssigned != 0 || empty.Ownership.PRAuthorFallback != 0 || empty.Ownership.NoOwner != 0 || empty.Ownership.TopOwners == nil || len(empty.Ownership.TopOwners) != 0 {
+		t.Fatalf("empty ownership=%+v err=%v", empty.Ownership, err)
+	}
+}
+
+func TestSummarizeOwnershipMarkedSnapshotRequiresKnownArrays(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	rows.Stats["owner/a"][0].OwnershipRecorded = true
+	if _, err := Summarize(cfg, "owner/a", "all", now, rows); err == nil || !containsText(err.Error(), "ownership") {
+		t.Fatalf("missing assignees error = %v", err)
+	}
+	for i := range rows.Issues["owner/a"] {
+		rows.Issues["owner/a"][i].Assignees = []GitHubUser{}
+	}
+	if _, err := Summarize(cfg, "owner/a", "all", now, rows); err == nil || !containsText(err.Error(), "ownership") {
+		t.Fatalf("missing PR authors error = %v", err)
+	}
+}
+
+func TestListBuilderRetainsOpenOwnershipAfterEvent(t *testing.T) {
+	t.Parallel()
+	repo := RepoConfig{Name: "owner/a"}
+	selected := selection{}
+	b := &listBuilder{}
+	open := issue(1)
+	open.Assignees = []GitHubUser{{Login: "alice"}}
+	open.PRAuthor = []GitHubUser{}
+	b.record(repo, open, selected, "open")
+	event := issue(1)
+	b.record(repo, event, selected, "new")
+	got := b.ordered(nil)
+	if len(got) != 1 || !got[0].Open || !got[0].New || !reflect.DeepEqual(got[0].Assignees, open.Assignees) || got[0].PRAuthors == nil || len(got[0].PRAuthors) != 0 {
+		t.Fatalf("listed owner after event = %+v", got)
+	}
+	b = &listBuilder{}
+	b.record(repo, event, selected, "fixed")
+	got = b.ordered(nil)
+	if len(got) != 1 || got[0].Assignees != nil || got[0].PRAuthors != nil {
+		t.Fatalf("legacy listed owner = %+v", got)
+	}
+}
+
 func TestSummarizePriorityEventCountsUseSavedLabelsAndUniqueIssues(t *testing.T) {
 	t.Parallel()
 	cfg, rows, now := summaryFixture()
