@@ -2,12 +2,215 @@ package issuestats
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
+
+func TestStoreMigratesLegacyOwnership(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(`
+CREATE TABLE repos (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, query TEXT NOT NULL);
+CREATE TABLE issues (repo_id INTEGER NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL, closed_at TEXT, labels_json TEXT NOT NULL, PRIMARY KEY(repo_id, number));
+CREATE TABLE week_stats (repo_id INTEGER NOT NULL, week_start TEXT NOT NULL, new_count INTEGER NOT NULL, fixed_count INTEGER NOT NULL, open_count INTEGER, scanned_at TEXT, severity_recorded INTEGER NOT NULL DEFAULT 0, linked_pr_recorded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(repo_id, week_start));
+INSERT INTO repos VALUES (1, 'owner/name', 'label:bug');
+INSERT INTO issues VALUES (1, 7, 'old', 'https://example.test/7', 'open', '2026-12-11T00:00:00Z', NULL, '[]');
+INSERT INTO week_stats VALUES (1, '2026-12-11', 1, 0, 1, NULL, 1, 1);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		store, err := Open(path)
+		if err != nil {
+			t.Fatalf("open %d: %v", attempt, err)
+		}
+		issues := loadIssues(t, store, 1)
+		if len(issues) != 1 || issues[0].Assignees != nil || issues[0].PRAuthor != nil {
+			t.Fatalf("legacy issues = %+v", issues)
+		}
+		stats := loadStats(t, store, 1, "2026-12-11")
+		if stats.OwnershipRecorded || !stats.SeverityRecorded || !stats.LinkedPRRecorded {
+			t.Fatalf("legacy stats = %+v", stats)
+		}
+		rows, err := store.LoadRows(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rows.Issues["owner/name"]; len(got) != 1 || got[0].Assignees != nil || got[0].PRAuthor != nil {
+			t.Fatalf("loaded legacy issues = %+v", got)
+		}
+		if got := rows.Stats["owner/name"]; len(got) != 1 || got[0].OwnershipRecorded {
+			t.Fatalf("loaded legacy stats = %+v", got)
+		}
+		var assignees, authors sql.NullString
+		var marker int
+		if err := store.db.QueryRow(`SELECT assignees_json, pr_authors_json FROM issues WHERE repo_id = 1 AND number = 7`).Scan(&assignees, &authors); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.db.QueryRow(`SELECT ownership_recorded FROM week_stats WHERE repo_id = 1`).Scan(&marker); err != nil {
+			t.Fatal(err)
+		}
+		if assignees.Valid || authors.Valid || marker != 0 {
+			t.Fatalf("legacy owner columns = %v %v, marker = %d", assignees, authors, marker)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestStoreOwnershipRoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := openTestStore(t)
+	created := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	issue := func(number int, assignees, authors []GitHubUser) Issue {
+		return Issue{Number: number, Title: "issue", URL: "https://example.test/issue", State: "open", CreatedAt: created, Assignees: assignees, PRAuthor: authors}
+	}
+	want := []Issue{
+		issue(1, nil, nil),
+		issue(2, []GitHubUser{}, []GitHubUser{}),
+		issue(3, []GitHubUser{{Login: "alice", AvatarURL: "https://example.test/alice.png"}}, []GitHubUser{{Login: "bob", AvatarURL: "https://example.test/bob.png"}}),
+	}
+	var repoID int64
+	if err := store.Within(ctx, func(tx *Tx) error {
+		var err error
+		repoID, err = tx.UpsertRepo(ctx, "owner/name", "label:bug")
+		if err != nil {
+			return err
+		}
+		return tx.UpsertIssues(ctx, repoID, want)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loaded := loadIssues(t, store, repoID)
+	if len(loaded) != len(want) {
+		t.Fatalf("repo issues = %+v", loaded)
+	}
+	for i := range want {
+		if !reflect.DeepEqual(loaded[i].Assignees, want[i].Assignees) || !reflect.DeepEqual(loaded[i].PRAuthor, want[i].PRAuthor) {
+			t.Fatalf("issue %d owners = %+v %+v", i, loaded[i].Assignees, loaded[i].PRAuthor)
+		}
+	}
+	rows, err := store.LoadRows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := rows.Issues["owner/name"]
+	if len(got) != len(want) {
+		t.Fatalf("loaded issues = %+v", got)
+	}
+	for i := range want {
+		if !reflect.DeepEqual(got[i].Assignees, want[i].Assignees) || !reflect.DeepEqual(got[i].PRAuthor, want[i].PRAuthor) {
+			t.Fatalf("loaded issue %d owners = %+v %+v", i, got[i].Assignees, got[i].PRAuthor)
+		}
+	}
+	for _, tc := range []struct {
+		number    int
+		assignees sql.NullString
+		authors   sql.NullString
+	}{
+		{number: 1},
+		{number: 2, assignees: sql.NullString{String: "[]", Valid: true}, authors: sql.NullString{String: "[]", Valid: true}},
+		{number: 3, assignees: sql.NullString{String: `[{"login":"alice","avatar_url":"https://example.test/alice.png"}]`, Valid: true}, authors: sql.NullString{String: `[{"login":"bob","avatar_url":"https://example.test/bob.png"}]`, Valid: true}},
+	} {
+		var assignees, authors sql.NullString
+		if err := store.db.QueryRow(`SELECT assignees_json, pr_authors_json FROM issues WHERE repo_id = ? AND number = ?`, repoID, tc.number).Scan(&assignees, &authors); err != nil {
+			t.Fatal(err)
+		}
+		if assignees != tc.assignees || authors != tc.authors {
+			t.Fatalf("issue %d stored owners = %v %v", tc.number, assignees, authors)
+		}
+	}
+}
+
+func TestStoreOwnershipUpsertUnknownPreservesAndEmptyClears(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := openTestStore(t)
+	created := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	issue := Issue{Number: 7, Title: "issue", URL: "https://example.test/7", State: "open", CreatedAt: created,
+		Assignees: []GitHubUser{{Login: "alice"}}, PRAuthor: []GitHubUser{{Login: "bob"}}}
+	var repoID int64
+	if err := store.Within(ctx, func(tx *Tx) error {
+		var err error
+		repoID, err = tx.UpsertRepo(ctx, "owner/name", "label:bug")
+		if err != nil {
+			return err
+		}
+		return tx.UpsertIssues(ctx, repoID, []Issue{issue})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	issue.Title = "updated"
+	issue.Assignees = nil
+	issue.PRAuthor = nil
+	if err := store.Within(ctx, func(tx *Tx) error { return tx.UpsertIssues(ctx, repoID, []Issue{issue}) }); err != nil {
+		t.Fatal(err)
+	}
+	got := loadIssues(t, store, repoID)
+	if len(got) != 1 || got[0].Title != "updated" || !reflect.DeepEqual(got[0].Assignees, []GitHubUser{{Login: "alice"}}) || !reflect.DeepEqual(got[0].PRAuthor, []GitHubUser{{Login: "bob"}}) {
+		t.Fatalf("unknown update owners = %+v", got)
+	}
+	issue.Assignees = []GitHubUser{}
+	issue.PRAuthor = []GitHubUser{}
+	if err := store.Within(ctx, func(tx *Tx) error { return tx.UpsertIssues(ctx, repoID, []Issue{issue}) }); err != nil {
+		t.Fatal(err)
+	}
+	got = loadIssues(t, store, repoID)
+	if len(got) != 1 || got[0].Assignees == nil || len(got[0].Assignees) != 0 || got[0].PRAuthor == nil || len(got[0].PRAuthor) != 0 {
+		t.Fatalf("explicit empty update owners = %+v", got)
+	}
+}
+
+func TestStoreOwnershipRecordedRoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := openTestStore(t)
+	var repoID int64
+	if err := store.Within(ctx, func(tx *Tx) error {
+		var err error
+		repoID, err = tx.UpsertRepo(ctx, "owner/name", "label:bug")
+		if err != nil {
+			return err
+		}
+		return tx.PutWeekStats(ctx, repoID, WeekStats{WeekStart: "2026-12-11", OwnershipRecorded: true})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadStats(t, store, repoID, "2026-12-11"); !got.OwnershipRecorded {
+		t.Fatalf("GetWeekStats = %+v", got)
+	}
+	rows, err := store.LoadRows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows.Stats["owner/name"]; len(got) != 1 || !got[0].OwnershipRecorded {
+		t.Fatalf("LoadRows stats = %+v", got)
+	}
+	if err := store.Within(ctx, func(tx *Tx) error {
+		return tx.PutWeekStats(ctx, repoID, WeekStats{WeekStart: "2026-12-11", OwnershipRecorded: false})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadStats(t, store, repoID, "2026-12-11"); got.OwnershipRecorded {
+		t.Fatalf("cleared GetWeekStats = %+v", got)
+	}
+}
 
 func TestStore(t *testing.T) {
 	t.Parallel()

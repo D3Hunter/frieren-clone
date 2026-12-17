@@ -26,13 +26,14 @@ type WeekEvent struct {
 
 // WeekStats is the saved counts for one repo week.
 type WeekStats struct {
-	WeekStart        string
-	NewCount         int
-	FixedCount       int
-	OpenCount        *int
-	ScannedAt        *time.Time
-	SeverityRecorded bool
-	LinkedPRRecorded bool
+	WeekStart         string
+	NewCount          int
+	FixedCount        int
+	OpenCount         *int
+	ScannedAt         *time.Time
+	SeverityRecorded  bool
+	LinkedPRRecorded  bool
+	OwnershipRecorded bool
 }
 
 // Open creates the database file and schema. The file uses WAL mode so a reader
@@ -89,6 +90,8 @@ CREATE TABLE IF NOT EXISTS issues (
   created_at TEXT NOT NULL,
   closed_at TEXT,
   labels_json TEXT NOT NULL,
+  assignees_json TEXT,
+  pr_authors_json TEXT,
   PRIMARY KEY (repo_id, number)
 );
 CREATE TABLE IF NOT EXISTS week_events (
@@ -116,6 +119,7 @@ CREATE TABLE IF NOT EXISTS week_stats (
   scanned_at TEXT,
   severity_recorded INTEGER NOT NULL DEFAULT 0,
   linked_pr_recorded INTEGER NOT NULL DEFAULT 0,
+  ownership_recorded INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (repo_id, week_start)
 );
 CREATE TABLE IF NOT EXISTS repo_sync (
@@ -139,6 +143,15 @@ CREATE TABLE IF NOT EXISTS settings (
 		return err
 	}
 	if err := s.ensureColumn("week_stats", "linked_pr_recorded", "linked_pr_recorded INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("week_stats", "ownership_recorded", "ownership_recorded INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("issues", "assignees_json", "assignees_json TEXT"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("issues", "pr_authors_json", "pr_authors_json TEXT"); err != nil {
 		return err
 	}
 	if err := s.ensureColumn("week_events", "labels_json", "labels_json TEXT"); err != nil {
@@ -295,20 +308,39 @@ func (tx *Tx) UpsertIssues(ctx context.Context, repoID int64, issues []Issue) er
 		if issue.Labels == nil {
 			labels = []byte("[]")
 		}
+		// A nil owner slice means this scan did not observe ownership, so leave
+		// any previously saved value intact on conflict.
+		var assignees, authors any
+		if issue.Assignees != nil {
+			encoded, err := json.Marshal(issue.Assignees)
+			if err != nil {
+				return fmt.Errorf("encode assignees: %w", err)
+			}
+			assignees = string(encoded)
+		}
+		if issue.PRAuthor != nil {
+			encoded, err := json.Marshal(issue.PRAuthor)
+			if err != nil {
+				return fmt.Errorf("encode PR authors: %w", err)
+			}
+			authors = string(encoded)
+		}
 		var closed any
 		if issue.ClosedAt != nil {
 			closed = issue.ClosedAt.UTC().Format(time.RFC3339)
 		}
-		if _, err := tx.tx.ExecContext(ctx, `INSERT INTO issues(repo_id, number, title, url, state, created_at, closed_at, labels_json)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+		if _, err := tx.tx.ExecContext(ctx, `INSERT INTO issues(repo_id, number, title, url, state, created_at, closed_at, labels_json, assignees_json, pr_authors_json)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(repo_id, number) DO UPDATE SET
   title = excluded.title,
   url = excluded.url,
   state = excluded.state,
   created_at = excluded.created_at,
   closed_at = excluded.closed_at,
-  labels_json = excluded.labels_json`,
-			repoID, issue.Number, issue.Title, issue.URL, issue.State, issue.CreatedAt.UTC().Format(time.RFC3339), closed, string(labels)); err != nil {
+  labels_json = excluded.labels_json,
+  assignees_json = COALESCE(excluded.assignees_json, issues.assignees_json),
+  pr_authors_json = COALESCE(excluded.pr_authors_json, issues.pr_authors_json)`,
+			repoID, issue.Number, issue.Title, issue.URL, issue.State, issue.CreatedAt.UTC().Format(time.RFC3339), closed, string(labels), assignees, authors); err != nil {
 			return fmt.Errorf("upsert issue %d: %w", issue.Number, err)
 		}
 	}
@@ -317,7 +349,7 @@ ON CONFLICT(repo_id, number) DO UPDATE SET
 
 // IssuesByRepo returns the issues stored for one repository.
 func (tx *Tx) IssuesByRepo(ctx context.Context, repoID int64) ([]Issue, error) {
-	rows, err := tx.tx.QueryContext(ctx, `SELECT number, title, url, state, created_at, closed_at, labels_json
+	rows, err := tx.tx.QueryContext(ctx, `SELECT number, title, url, state, created_at, closed_at, labels_json, assignees_json, pr_authors_json
 FROM issues WHERE repo_id = ? ORDER BY number`, repoID)
 	if err != nil {
 		return nil, fmt.Errorf("list issues: %w", err)
@@ -325,7 +357,7 @@ FROM issues WHERE repo_id = ? ORDER BY number`, repoID)
 	defer rows.Close()
 	var out []Issue
 	for rows.Next() {
-		issue, err := scanIssue(rows)
+		issue, err := scanIssue(rows, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -334,11 +366,15 @@ FROM issues WHERE repo_id = ? ORDER BY number`, repoID)
 	return out, rows.Err()
 }
 
-func scanIssue(rows *sql.Rows) (Issue, error) {
+func scanIssue(rows *sql.Rows, name *string) (Issue, error) {
 	var issue Issue
 	var created, labels string
-	var closed sql.NullString
-	if err := rows.Scan(&issue.Number, &issue.Title, &issue.URL, &issue.State, &created, &closed, &labels); err != nil {
+	var closed, assignees, authors sql.NullString
+	dest := []any{&issue.Number, &issue.Title, &issue.URL, &issue.State, &created, &closed, &labels, &assignees, &authors}
+	if name != nil {
+		dest = append([]any{name}, dest...)
+	}
+	if err := rows.Scan(dest...); err != nil {
 		return Issue{}, fmt.Errorf("scan issue: %w", err)
 	}
 	parsed, err := time.Parse(time.RFC3339, created)
@@ -355,6 +391,16 @@ func scanIssue(rows *sql.Rows) (Issue, error) {
 	}
 	if err := json.Unmarshal([]byte(labels), &issue.Labels); err != nil {
 		return Issue{}, fmt.Errorf("decode labels: %w", err)
+	}
+	if assignees.Valid {
+		if err := json.Unmarshal([]byte(assignees.String), &issue.Assignees); err != nil {
+			return Issue{}, fmt.Errorf("decode assignees: %w", err)
+		}
+	}
+	if authors.Valid {
+		if err := json.Unmarshal([]byte(authors.String), &issue.PRAuthor); err != nil {
+			return Issue{}, fmt.Errorf("decode PR authors: %w", err)
+		}
 	}
 	return issue, nil
 }
@@ -473,16 +519,17 @@ func (tx *Tx) PutWeekStats(ctx context.Context, repoID int64, stats WeekStats) e
 	if stats.ScannedAt != nil {
 		scanned = stats.ScannedAt.UTC().Format(time.RFC3339)
 	}
-	_, err := tx.tx.ExecContext(ctx, `INSERT INTO week_stats(repo_id, week_start, new_count, fixed_count, open_count, scanned_at, severity_recorded, linked_pr_recorded)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := tx.tx.ExecContext(ctx, `INSERT INTO week_stats(repo_id, week_start, new_count, fixed_count, open_count, scanned_at, severity_recorded, linked_pr_recorded, ownership_recorded)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(repo_id, week_start) DO UPDATE SET
   new_count = excluded.new_count,
   fixed_count = excluded.fixed_count,
   open_count = excluded.open_count,
   scanned_at = excluded.scanned_at,
   severity_recorded = excluded.severity_recorded,
-  linked_pr_recorded = excluded.linked_pr_recorded`,
-		repoID, stats.WeekStart, stats.NewCount, stats.FixedCount, open, scanned, stats.SeverityRecorded, stats.LinkedPRRecorded)
+  linked_pr_recorded = excluded.linked_pr_recorded,
+  ownership_recorded = excluded.ownership_recorded`,
+		repoID, stats.WeekStart, stats.NewCount, stats.FixedCount, open, scanned, stats.SeverityRecorded, stats.LinkedPRRecorded, stats.OwnershipRecorded)
 	if err != nil {
 		return fmt.Errorf("put week stats: %w", err)
 	}
@@ -494,8 +541,8 @@ func (tx *Tx) GetWeekStats(ctx context.Context, repoID int64, weekStart string) 
 	var stats WeekStats
 	var open sql.NullInt64
 	var scanned sql.NullString
-	err := tx.tx.QueryRowContext(ctx, `SELECT new_count, fixed_count, open_count, scanned_at, severity_recorded, linked_pr_recorded FROM week_stats WHERE repo_id = ? AND week_start = ?`, repoID, weekStart).
-		Scan(&stats.NewCount, &stats.FixedCount, &open, &scanned, &stats.SeverityRecorded, &stats.LinkedPRRecorded)
+	err := tx.tx.QueryRowContext(ctx, `SELECT new_count, fixed_count, open_count, scanned_at, severity_recorded, linked_pr_recorded, ownership_recorded FROM week_stats WHERE repo_id = ? AND week_start = ?`, repoID, weekStart).
+		Scan(&stats.NewCount, &stats.FixedCount, &open, &scanned, &stats.SeverityRecorded, &stats.LinkedPRRecorded, &stats.OwnershipRecorded)
 	if err == sql.ErrNoRows {
 		return WeekStats{}, false, nil
 	}
@@ -562,7 +609,7 @@ func (s *SQLiteStore) LoadRows(ctx context.Context) (StoredRows, error) {
 		Initialized: map[string]time.Time{},
 	}
 	err := s.Within(ctx, func(tx *Tx) error {
-		issueRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, i.number, i.title, i.url, i.state, i.created_at, i.closed_at, i.labels_json
+		issueRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, i.number, i.title, i.url, i.state, i.created_at, i.closed_at, i.labels_json, i.assignees_json, i.pr_authors_json
 FROM issues i JOIN repos r ON r.id = i.repo_id ORDER BY r.name, i.number`)
 		if err != nil {
 			return fmt.Errorf("load issues: %w", err)
@@ -570,26 +617,9 @@ FROM issues i JOIN repos r ON r.id = i.repo_id ORDER BY r.name, i.number`)
 		defer issueRows.Close()
 		for issueRows.Next() {
 			var name string
-			var issue Issue
-			var created, labels string
-			var closed sql.NullString
-			if err := issueRows.Scan(&name, &issue.Number, &issue.Title, &issue.URL, &issue.State, &created, &closed, &labels); err != nil {
-				return fmt.Errorf("scan loaded issue: %w", err)
-			}
-			parsed, err := time.Parse(time.RFC3339, created)
+			issue, err := scanIssue(issueRows, &name)
 			if err != nil {
-				return fmt.Errorf("parse created_at: %w", err)
-			}
-			issue.CreatedAt = parsed
-			if closed.Valid {
-				closedAt, err := time.Parse(time.RFC3339, closed.String)
-				if err != nil {
-					return fmt.Errorf("parse closed_at: %w", err)
-				}
-				issue.ClosedAt = &closedAt
-			}
-			if err := json.Unmarshal([]byte(labels), &issue.Labels); err != nil {
-				return fmt.Errorf("decode labels: %w", err)
+				return fmt.Errorf("scan loaded issue: %w", err)
 			}
 			out.Issues[name] = append(out.Issues[name], issue)
 		}
@@ -647,7 +677,7 @@ FROM week_snapshots s JOIN repos r ON r.id = s.repo_id ORDER BY s.number`)
 			return err
 		}
 
-		statRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, s.week_start, s.new_count, s.fixed_count, s.open_count, s.scanned_at, s.severity_recorded, s.linked_pr_recorded
+		statRows, err := tx.tx.QueryContext(ctx, `SELECT r.name, s.week_start, s.new_count, s.fixed_count, s.open_count, s.scanned_at, s.severity_recorded, s.linked_pr_recorded, s.ownership_recorded
 FROM week_stats s JOIN repos r ON r.id = s.repo_id`)
 		if err != nil {
 			return fmt.Errorf("load stats: %w", err)
@@ -658,7 +688,7 @@ FROM week_stats s JOIN repos r ON r.id = s.repo_id`)
 			var stats WeekStats
 			var open sql.NullInt64
 			var scanned sql.NullString
-			if err := statRows.Scan(&name, &stats.WeekStart, &stats.NewCount, &stats.FixedCount, &open, &scanned, &stats.SeverityRecorded, &stats.LinkedPRRecorded); err != nil {
+			if err := statRows.Scan(&name, &stats.WeekStart, &stats.NewCount, &stats.FixedCount, &open, &scanned, &stats.SeverityRecorded, &stats.LinkedPRRecorded, &stats.OwnershipRecorded); err != nil {
 				return fmt.Errorf("scan loaded stats: %w", err)
 			}
 			if open.Valid {
