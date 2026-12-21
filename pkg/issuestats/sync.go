@@ -2,6 +2,7 @@ package issuestats
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -77,13 +78,8 @@ func Init(ctx context.Context, cfg Config, client SearchClient, store *SQLiteSto
 			if err := tx.PutWeekStats(ctx, repoID, stats); err != nil {
 				return err
 			}
-			if _, initialized, err := tx.InitializedAt(ctx, repoID); err != nil {
-				return err
-			} else if initialized {
-				alreadyInitialized = true
-				return nil
-			}
-			return tx.MarkInitialized(ctx, repoID, now)
+			_, alreadyInitialized, err = tx.InitializedAt(ctx, repoID)
+			return err
 		}); err != nil {
 			return err
 		}
@@ -108,6 +104,15 @@ func Init(ctx context.Context, cfg Config, client SearchClient, store *SQLiteSto
 				return err
 			}
 		}
+		// A snapshot alone cannot resume a failed first history week. Only
+		// switch to incremental sync once the whole backfill is present.
+		if !alreadyInitialized {
+			if err := store.Within(ctx, func(tx *Tx) error {
+				return tx.MarkInitialized(ctx, repoID, now)
+			}); err != nil {
+				return err
+			}
+		}
 		repoLog.Info("initialized repo", zap.Int("open_count", len(issues)))
 	}
 	return nil
@@ -121,25 +126,68 @@ func Sync(ctx context.Context, cfg Config, client SearchClient, store *SQLiteSto
 	if err := rejectCalendarChange(ctx, cfg, store); err != nil {
 		return err
 	}
-	ready, err := initializedRepos(ctx, cfg, store)
+	ready, missing, err := repoStates(ctx, cfg, store)
 	if err != nil {
 		return err
 	}
-	current := WeekContaining(now, cfg.Location, cfg.Weekday)
-	for _, repo := range ready {
-		repoLog := logger.With(zap.String("repo", repo.cfg.Name))
-		first := WeekContaining(repo.initializedAt, cfg.Location, cfg.Weekday)
-		if repo.firstStatsWeek != "" && repo.firstStatsWeek < first.Key {
-			start, err := time.ParseInLocation("2006-01-02", repo.firstStatsWeek, cfg.Location)
-			if err != nil {
-				return fmt.Errorf("parse first stats week %q: %w", repo.firstStatsWeek, err)
-			}
-			first = WeekContaining(start, cfg.Location, cfg.Weekday)
+	if len(missing) > 0 {
+		var names []string
+		for _, repo := range missing {
+			names = append(names, repo.Name)
 		}
-		for _, week := range WeeksFrom(first, current) {
-			if err := syncWeek(ctx, store, client, repo, week, week.Key == current.Key, rebuild, now, repoLog); err != nil {
-				return err
-			}
+		return fmt.Errorf("repos are not initialized: %s", strings.Join(names, ", "))
+	}
+	for _, repo := range ready {
+		if err := syncRepo(ctx, cfg, client, store, repo, now, rebuild, logger); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// refresh performs one server pass. A failure in one repository must not
+// block other repositories, including those still waiting for their first scan.
+func refresh(ctx context.Context, cfg Config, client SearchClient, store *SQLiteStore, now time.Time, logger *zap.Logger) error {
+	ready, missing, err := repoStates(ctx, cfg, store)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, repo := range ready {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := syncRepo(ctx, cfg, client, store, repo, now, false, logger); err != nil {
+			failures = append(failures, fmt.Errorf("sync %s: %w", repo.cfg.Name, err))
+		}
+	}
+	for _, repo := range missing {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		one := cfg
+		one.Repos = []RepoConfig{repo}
+		if err := Init(ctx, one, client, store, now, logger); err != nil {
+			failures = append(failures, fmt.Errorf("init %s: %w", repo.Name, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func syncRepo(ctx context.Context, cfg Config, client SearchClient, store *SQLiteStore, repo readyRepo, now time.Time, rebuild bool, logger *zap.Logger) error {
+	current := WeekContaining(now, cfg.Location, cfg.Weekday)
+	repoLog := logger.With(zap.String("repo", repo.cfg.Name))
+	first := WeekContaining(repo.initializedAt, cfg.Location, cfg.Weekday)
+	if repo.firstStatsWeek != "" && repo.firstStatsWeek < first.Key {
+		start, err := time.ParseInLocation("2006-01-02", repo.firstStatsWeek, cfg.Location)
+		if err != nil {
+			return fmt.Errorf("parse first stats week %q: %w", repo.firstStatsWeek, err)
+		}
+		first = WeekContaining(start, cfg.Location, cfg.Weekday)
+	}
+	for _, week := range WeeksFrom(first, current) {
+		if err := syncWeek(ctx, store, client, repo, week, week.Key == current.Key, rebuild, now, repoLog); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -152,9 +200,9 @@ type readyRepo struct {
 	firstStatsWeek string
 }
 
-func initializedRepos(ctx context.Context, cfg Config, store *SQLiteStore) ([]readyRepo, error) {
+func repoStates(ctx context.Context, cfg Config, store *SQLiteStore) ([]readyRepo, []RepoConfig, error) {
 	var ready []readyRepo
-	var missing []string
+	var missing []RepoConfig
 	err := store.Within(ctx, func(tx *Tx) error {
 		for _, repo := range cfg.Repos {
 			id, ok, err := tx.RepoID(ctx, repo.Name)
@@ -170,7 +218,7 @@ func initializedRepos(ctx context.Context, cfg Config, store *SQLiteStore) ([]re
 				}
 			}
 			if !initialized {
-				missing = append(missing, repo.Name)
+				missing = append(missing, repo)
 				continue
 			}
 			firstStatsWeek, err := tx.FirstStatsWeek(ctx, id)
@@ -181,13 +229,7 @@ func initializedRepos(ctx context.Context, cfg Config, store *SQLiteStore) ([]re
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("repos are not initialized: %s", strings.Join(missing, ", "))
-	}
-	return ready, nil
+	return ready, missing, err
 }
 
 func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo readyRepo, week Week, current, rebuild bool, now time.Time, logger *zap.Logger) error {

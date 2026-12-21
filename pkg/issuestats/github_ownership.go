@@ -176,7 +176,7 @@ func (c *GitHubClient) fetchClosingPRs(ctx context.Context, query string) (closi
 			serverErrors++
 			delay := time.Duration(serverErrors) * time.Second
 			c.logger.Info("github graphql retry", zap.Int("status", resp.StatusCode), zap.Duration("delay", delay))
-			if err := c.waitGraphQL(ctx, delay); err != nil {
+			if err := c.waitForRetry(ctx, delay); err != nil {
 				return closingResponse{}, fmt.Errorf("github graphql retry wait: %w", err)
 			}
 			continue
@@ -195,7 +195,7 @@ func (c *GitHubClient) fetchClosingPRs(ctx context.Context, query string) (closi
 			delay = time.Second
 		}
 		c.logger.Info("github graphql rate limit", zap.Int("status", resp.StatusCode), zap.Duration("delay", delay))
-		if err := c.waitGraphQL(ctx, delay); err != nil {
+		if err := c.waitForRetry(ctx, delay); err != nil {
 			return closingResponse{}, fmt.Errorf("github graphql rate limit wait: %w", err)
 		}
 	}
@@ -241,33 +241,4 @@ func graphQLRateLimited(errors []closingGraphQLError) bool {
 func rateLimitText(value string) bool {
 	value = strings.ToLower(value)
 	return strings.Contains(value, "rate limit") || strings.Contains(value, "rate_limit") || strings.Contains(value, "ratelimit")
-}
-
-func (c *GitHubClient) waitGraphQL(ctx context.Context, delay time.Duration) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if c.wait == nil {
-		// The production wait uses a timer so cancellation releases its resources immediately.
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
-			return ctx.Err()
-		}
-	}
-	// Keep the existing injectable wait hook while allowing cancellation to stop the request.
-	done := make(chan struct{})
-	go func() {
-		c.wait(delay)
-		close(done)
-	}()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-done:
-		return ctx.Err()
-	}
 }

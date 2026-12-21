@@ -205,7 +205,9 @@ func (c *GitHubClient) fetch(ctx context.Context, query string, page int) (searc
 				delay = time.Second
 			}
 			c.logger.Info("github rate limit", zap.Int("status", resp.StatusCode), zap.String("query", query), zap.Duration("delay", delay))
-			c.pause(delay)
+			if err := c.waitForRetry(ctx, delay); err != nil {
+				return searchResponse{}, err
+			}
 			if waits >= 3 {
 				return searchResponse{}, fmt.Errorf("github rate limit for query %q", query)
 			}
@@ -216,19 +218,42 @@ func (c *GitHubClient) fetch(ctx context.Context, query string, page int) (searc
 			serverErrors++
 			delay := time.Duration(serverErrors) * time.Second
 			c.logger.Info("github retry", zap.Int("status", resp.StatusCode), zap.String("query", query), zap.Duration("delay", delay))
-			c.pause(delay)
+			if err := c.waitForRetry(ctx, delay); err != nil {
+				return searchResponse{}, err
+			}
 		default:
 			return searchResponse{}, fmt.Errorf("github status %d for query %q: %s", resp.StatusCode, query, githubMessage(body))
 		}
 	}
 }
 
-func (c *GitHubClient) pause(delay time.Duration) {
-	if c.wait != nil {
-		c.wait(delay)
-		return
+func (c *GitHubClient) waitForRetry(ctx context.Context, delay time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	time.Sleep(delay)
+	if c.wait == nil {
+		// The production wait uses a timer so cancellation releases its resources immediately.
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return ctx.Err()
+		}
+	}
+	// Keep the existing injectable wait hook while allowing cancellation to stop the request.
+	done := make(chan struct{})
+	go func() {
+		c.wait(delay)
+		close(done)
+	}()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return ctx.Err()
+	}
 }
 
 func rateLimited(resp *http.Response) bool {

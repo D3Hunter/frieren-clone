@@ -9,7 +9,7 @@ An operator can start one server, submit a GitHub token locally and leave the da
 ## Progress
 
 - [x] (2026-12-21 04:16Z) Inspected CLI, server, database, dashboard and GitHub client. Confirmed in-memory credentials with the user.
-- [ ] Implement and test per-repository refresh and interruptible GitHub waits.
+- [x] (2026-12-21 04:18Z) Implement and test per-repository refresh and interruptible GitHub waits.
 - [ ] Connect the worker and token endpoint to serve, retire manual commands and update dashboard and documentation.
 - [ ] Verify tests, race detection and a local server.
 
@@ -23,7 +23,7 @@ On 2026-12-21 the user chose memory-only tokens. The server must wait for a PUT 
 
 ## Outcomes & Retrospective
 
-Implementation and verification pending.
+The first milestone passes package tests, including a failed first history query alongside a healthy repository. HTTP integration remains.
 
 ## Context and Orientation
 
@@ -57,10 +57,12 @@ No schema change is required. Failed scans are retried on the next cycle. Each c
 
 ## Artifacts and Notes
 
-Record verification results here as work completes.
+The initial test build failed with undefined refresh. After implementation, go test ./pkg/issuestats passed in 1.112s.
 
 ## Interfaces and Dependencies
 
 Use Go's net/http, context cancellation and timers. Reuse the SearchClient interface and SQLiteStore in pkg/issuestats. The worker supplies a GitHub client for each pass. No new dependencies are required.
 
 Revision 2026-12-21 — initial plan based on the existing initialization and retry behavior.
+
+Revision 2026-12-21 — recorded the refresh and retry milestone to capture test evidence.
