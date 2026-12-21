@@ -10,29 +10,17 @@ import (
 	"go.uber.org/zap"
 )
 
-func TestRunUsageAndToken(t *testing.T) {
+// TestRunUsage checks that serve is the only command.
+func TestRunUsage(t *testing.T) {
 	t.Parallel()
-	if code := Run([]string{"nope"}, os.Getenv, zap.NewNop()); code != 2 {
-		t.Fatalf("unknown command = %d", code)
-	}
-	if code := Run([]string{"init", "-not-a-flag"}, os.Getenv, zap.NewNop()); code != 2 {
-		t.Fatalf("bad flag = %d", code)
-	}
-
-	dir := t.TempDir()
-	configPath := filepath.Join(dir, "issuestats.toml")
-	body := "db_path = " + quote(filepath.Join(dir, "issuestats.db")) + "\n[[repo]]\nname = \"owner/name\"\nquery = 'label:type/bug'\n"
-	if err := os.WriteFile(configPath, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if code := Run([]string{"init", "-config", configPath}, func(string) string { return "" }, zap.NewNop()); code != 1 {
-		t.Fatalf("missing token = %d", code)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "issuestats.db")); !os.IsNotExist(err) {
-		t.Fatalf("database created without a token: %v", err)
+	for _, args := range [][]string{nil, {"init"}, {"sync"}, {"nope"}, {"serve", "-not-a-flag"}, {"serve", "extra"}} {
+		if code := Run(args, zap.NewNop()); code != 2 {
+			t.Fatalf("Run(%v) = %d", args, code)
+		}
 	}
 }
 
+// TestRunServeSettingsMismatch checks that a calendar mismatch prevents startup.
 func TestRunServeSettingsMismatch(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -53,7 +41,7 @@ func TestRunServeSettingsMismatch(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code := Run([]string{"serve", "-config", configPath}, func(string) string { return "" }, zap.NewNop()); code != 1 {
+	if code := Run([]string{"serve", "-config", configPath}, zap.NewNop()); code != 1 {
 		t.Fatalf("settings mismatch = %d", code)
 	}
 }

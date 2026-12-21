@@ -113,6 +113,7 @@ type SeverityWeek struct {
 
 // Summary is the JSON body served when at least one selected repo is initialized.
 type Summary struct {
+	TokenRequired      bool               `json:"github_token_required,omitempty"`
 	Initialized        bool               `json:"initialized"`
 	Repo               string             `json:"repo"`
 	Severity           string             `json:"severity"`
@@ -135,6 +136,7 @@ type Summary struct {
 
 // UninitializedBody is the JSON body when the selection has no initialized repo.
 type UninitializedBody struct {
+	TokenRequired    bool         `json:"github_token_required,omitempty"`
 	Initialized      bool         `json:"initialized"`
 	Repo             string       `json:"repo"`
 	ReposNeedingInit []string     `json:"repos_needing_init"`

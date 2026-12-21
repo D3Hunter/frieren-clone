@@ -45,7 +45,7 @@ func TestServer(t *testing.T) {
 	for _, text := range []string{
 		"All repos", "All severities", "Weekly movement", "Open bugs by severity",
 		"new-chart", "component-chart", "severity-chart", "component-key", "trend-grid", "Components",
-		"open count appears after init or sync runs during the current week",
+		"open count appears after the first sync of the week",
 		"No open issue history for this range", "No movement data for this range",
 		"createElementNS", "aria-label", "<button", "issue-close",
 	} {

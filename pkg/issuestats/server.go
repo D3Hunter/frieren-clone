@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -19,33 +20,85 @@ import (
 var pageHTML string
 
 type pageHandler struct {
-	cfg        Config
-	configPath string
-	store      *SQLiteStore
-	now        func() time.Time
+	cfg    Config
+	worker *syncWorker
+	store  *SQLiteStore
+	now    func() time.Time
 }
 
-// NewHandler serves the stats page and the summary JSON. A nil store is the
-// uninitialized state used when the database file does not exist yet.
-func NewHandler(cfg Config, configPath string, store *SQLiteStore, now func() time.Time) http.Handler {
+// NewHandler serves a read-only dashboard for previews. The legacy config
+// path argument is unused now that the page no longer prints shell commands.
+func NewHandler(cfg Config, _ string, store *SQLiteStore, now func() time.Time) http.Handler {
+	return newHandler(cfg, store, now, nil)
+}
+
+func newHandler(cfg Config, store *SQLiteStore, now func() time.Time, worker *syncWorker) http.Handler {
 	if now == nil {
 		now = time.Now
 	}
-	handler := &pageHandler{cfg: cfg, configPath: configPath, store: store, now: now}
+	handler := &pageHandler{cfg: cfg, worker: worker, store: store, now: now}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", handler.page)
+	mux.HandleFunc("GET /{$}", handler.page)
 	mux.HandleFunc("GET /api/summary", handler.summary)
+	if worker != nil {
+		mux.HandleFunc("PUT /api/github-token", handler.setToken)
+	}
 	return mux
 }
 
 func (h *pageHandler) page(w http.ResponseWriter, r *http.Request) {
-	boot, err := json.Marshal(map[string]string{"config_path": h.configPath})
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, pageHTML)
+}
+
+func (h *pageHandler) setToken(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !directLocalRequest(r) {
+		http.Error(w, "token updates require a direct local request", http.StatusForbidden)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(strings.Replace(pageHTML, "__BOOT_JSON__", string(boot), 1)))
+	if media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); media != "application/json" {
+		http.Error(w, "expected application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || !validToken(body.Token) {
+		http.Error(w, "expected a single JSON object with a nonempty token", http.StatusBadRequest)
+		return
+	}
+	h.worker.setToken(body.Token)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Reject non-local peers, unexpected hosts and common forwarding headers.
+// A proxy that rewrites all three must explicitly block the token route.
+func directLocalRequest(r *http.Request) bool {
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || !net.ParseIP(peer).IsLoopback() {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		// HTTP clients can omit the default port from the Host header.
+		host = strings.Trim(r.Host, "[]")
+	}
+	if !net.ParseIP(host).IsLoopback() && !strings.EqualFold(host, "localhost") {
+		return false
+	}
+	return r.Header.Get("Forwarded") == "" && r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("Origin") == ""
+}
+
+func validToken(token string) bool {
+	for _, c := range token {
+		if c < '!' || c > '~' {
+			return false
+		}
+	}
+	return token != ""
 }
 
 func (h *pageHandler) summary(w http.ResponseWriter, r *http.Request) {
@@ -60,9 +113,11 @@ func (h *pageHandler) summary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	tokenRequired := h.worker != nil && !h.worker.configured()
 	if selected.uninitialized {
 		_ = json.NewEncoder(w).Encode(UninitializedBody{
 			Initialized:      false,
+			TokenRequired:    tokenRequired,
 			Repo:             selected.repoName,
 			ReposNeedingInit: selected.needing,
 			Repos:            selected.repos,
@@ -74,6 +129,7 @@ func (h *pageHandler) summary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	summary.TokenRequired = tokenRequired
 	_ = json.NewEncoder(w).Encode(summary)
 }
 
@@ -84,24 +140,18 @@ func (h *pageHandler) load(ctx context.Context) (StoredRows, error) {
 	return h.store.LoadRows(ctx)
 }
 
-// Serve listens on the configured address and serves stored stats.
-// A missing database file still listens and does not create the file.
-// Settings that disagree with the config are returned before the port is bound.
+// Serve opens the database, serves cached stats and starts collection when
+// the operator supplies a token. A calendar mismatch fails before binding.
 func Serve(ctx context.Context, cfg Config, configPath string, logger *zap.Logger) error {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	var store *SQLiteStore
-	if _, err := os.Stat(cfg.DBPath); err == nil {
-		store, err = Open(cfg.DBPath)
-		if err != nil {
-			return err
-		}
-		defer store.Close()
-		if err := rejectCalendarChange(ctx, cfg, store); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
+	store, err := Open(cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	if err := rejectCalendarChange(ctx, cfg, store); err != nil {
 		return err
 	}
 
@@ -109,8 +159,29 @@ func Serve(ctx context.Context, cfg Config, configPath string, logger *zap.Logge
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", cfg.Listen, err)
 	}
-	logger.Info("serving", zap.String("listen", cfg.Listen))
-	server := &http.Server{Handler: NewHandler(cfg, configPath, store, time.Now)}
+	logger.Info("serving, waiting for PUT /api/github-token", zap.String("listen", ln.Addr().String()), zap.String("config", configPath))
+
+	worker := &syncWorker{}
+	workerCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		worker.run(workerCtx, syncInterval, func(pass context.Context, token string) {
+			client := NewGitHubClient(token, &http.Client{Timeout: time.Minute}, nil, logger)
+			if err := refresh(pass, cfg, client, store, time.Now(), logger); err != nil && pass.Err() == nil {
+				logger.Error("issue stats refresh failed", zap.Error(err))
+			}
+		})
+	}()
+	defer func() {
+		stop()
+		<-done
+	}()
+
+	server := &http.Server{
+		Handler:     newHandler(cfg, store, time.Now, worker),
+		ReadTimeout: 10 * time.Second,
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- server.Serve(ln)

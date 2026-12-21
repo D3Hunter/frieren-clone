@@ -38,7 +38,7 @@ function pageHarness() {
       this.style = {};
       this.dataset = {};
       this.hidden = false;
-      this.textContent = id === 'boot' ? JSON.stringify({ config_path: 'test.toml' }) : '';
+      this.textContent = '';
       this.value = id === 'issue-set' ? 'open' : 'all';
       this.classList = { add() {}, remove() {}, toggle() {} };
     }
@@ -54,7 +54,7 @@ function pageHarness() {
   document.body = new Element('body');
   const context = vm.createContext({
     document,
-    window: { innerWidth: 800, innerHeight: 600, addEventListener(type, callback) { windowListeners.set(type, callback); } },
+    window: { setTimeout(callback, delay) { this.reload = callback; this.delay = delay; }, innerWidth: 800, innerHeight: 600, addEventListener(type, callback) { windowListeners.set(type, callback); } },
     URLSearchParams,
     fetch: async () => { throw new Error('fetch not configured'); },
   });
@@ -82,6 +82,26 @@ test('header shows init and sync times for the selected repos', () => {
 
   page.context.renderSyncStatus({ repo: 'all', repos: [] });
   assert.equal(status.hidden, true);
+});
+
+test('empty dashboard explains setup and refreshes while waiting for the first scan', async () => {
+  const page = pageHarness();
+  let needsToken = true;
+  page.context.fetch = async () => ({ ok: true, json: async () => ({
+    initialized: false, repos: [], repo: 'all', repos_needing_init: ['owner/a'], github_token_required: needsToken,
+  }) });
+  await page.context.load(false);
+  assert.match(page.element('pending').textContent, /PUT \/api\/github-token/);
+  assert.equal(page.context.window.delay, 15000);
+  needsToken = false;
+  page.element('severity-filter').open = true;
+  page.context.window.reload();
+  await new Promise(setImmediate);
+  assert.match(page.element('pending').textContent, /Sync paused/);
+  page.element('severity-filter').open = false;
+  page.context.window.reload();
+  await new Promise(setImmediate);
+  assert.match(page.element('pending').textContent, /first sync of owner\/a/);
 });
 
 test('body read failures show a recoverable error', async () => {

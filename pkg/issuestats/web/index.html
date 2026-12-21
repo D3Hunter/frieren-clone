@@ -301,7 +301,7 @@
     </div>
   </header>
   <p id="pending" class="banner" hidden></p>
-  <p id="open-note" class="banner note" hidden>open count appears after init or sync runs during the current week</p>
+  <p id="open-note" class="banner note" hidden>open count appears after the first sync of the week</p>
   <div id="dashboard" hidden>
     <section id="totals" class="kpis"></section>
     <div class="trend-grid">
@@ -374,9 +374,7 @@
   </div>
   <p id="issue-empty" class="unlabeled" hidden>No issues</p>
 </aside>
-<script id="boot" type="application/json">__BOOT_JSON__</script>
 <script>
-const boot = JSON.parse(document.getElementById("boot").textContent);
 const tip = document.createElement("div");
 tip.className = "tip";
 tip.hidden = true;
@@ -572,9 +570,9 @@ function renderOpenNote(summary) {
   const missingLinked = summary.components.some(function (row) { return row.linked_pr_open === null; });
   const note = document.getElementById("open-note");
   note.hidden = !missingOpen && !missingLinked;
-  if (missingOpen && missingLinked) note.textContent = "open and linked PR counts appear after init or sync runs during the current week";
-  else if (missingOpen) note.textContent = "open count appears after init or sync runs during the current week";
-  else if (missingLinked) note.textContent = "linked PR count appears after init or sync runs during the current week";
+  if (missingOpen && missingLinked) note.textContent = "open and linked PR counts appear after the first sync of the week";
+  else if (missingOpen) note.textContent = "open count appears after the first sync of the week";
+  else if (missingLinked) note.textContent = "linked PR count appears after the first sync of the week";
 }
 
 function weekRange(weekStart) {
@@ -1407,6 +1405,24 @@ async function load(repoChanged) {
   }
   fillRepos(summary.repos, summary.repo);
   renderSyncStatus(summary);
+  const waiting = summary.repos_needing_init.join(", ");
+  pending.hidden = !summary.github_token_required && !waiting;
+  if (summary.github_token_required) {
+    pending.textContent = "Sync paused. Set the GitHub token with PUT /api/github-token on the server.";
+  } else if (waiting) {
+    pending.textContent = "Waiting for the first sync of " + waiting + ".";
+  }
+  // Poll faster during setup, including after a restart with cached data.
+  // Avoid replacing controls while someone is using the drawer or filter.
+  const delay = pending.hidden ? 5 * 60 * 1000 : 15000;
+  window.setTimeout(function refreshDashboard() {
+    if (version !== loadVersion) return;
+    if (document.hidden || !document.getElementById("issue-panel").hidden || document.getElementById("severity-filter").open) {
+      window.setTimeout(refreshDashboard, 15000);
+      return;
+    }
+    load(false);
+  }, delay);
   if (!summary.initialized) {
     currentSummary = null;
     issueComponent = "";
@@ -1414,9 +1430,6 @@ async function load(repoChanged) {
     fillSeverities([], "all");
     document.getElementById("dashboard").hidden = true;
     document.getElementById("open-note").hidden = true;
-    pending.hidden = false;
-    const names = summary.repos_needing_init.join(", ");
-    pending.textContent = "issuestats init -config " + boot.config_path + (names ? " (" + names + ")" : "");
     return;
   }
   const names = summary.severity_open.map(function (item) { return item.severity; });
@@ -1426,10 +1439,6 @@ async function load(repoChanged) {
     return load();
   }
   fillSeverities(names, selectedSeverityNames(summary));
-  pending.hidden = summary.repos_needing_init.length === 0;
-  if (summary.repos_needing_init.length > 0) {
-    pending.textContent = "Still need init: " + summary.repos_needing_init.join(", ");
-  }
   document.getElementById("dashboard").hidden = false;
   renderOpenNote(summary);
   renderCards(summary);
