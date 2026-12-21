@@ -1,7 +1,7 @@
 timezone = "Asia/Shanghai"
 week_start = "Friday"
 db_path = "~/.issuestats/issuestats.db"
-listen = "127.0.0.1:8080"
+listen = "127.0.0.1:18080"
 
 [[repo]]
 name = "owner/name"

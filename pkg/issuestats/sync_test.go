@@ -666,7 +666,7 @@ func testConfig(t *testing.T, loc *time.Location) Config {
 		Weekday:   time.Friday,
 		Location:  loc,
 		DBPath:    "issuestats.db",
-		Listen:    "127.0.0.1:8080",
+		Listen:    "127.0.0.1:18080",
 		Repos:     []RepoConfig{{Name: "owner/name", Query: "label:type/bug", SeverityLabels: []string{"minor"}, ComponentLabels: []string{"sql"}}},
 	}
 }

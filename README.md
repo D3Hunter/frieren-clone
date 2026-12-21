@@ -12,7 +12,7 @@ The library default chunk budget is `1380` runes. If you use a separate interact
 
 ## Issue statistics dashboard
 
-Copy `issuestats.example.toml` to `issuestats.toml` and edit the repository names, queries and labels. Start the service with `go run ./cmd/issuestats serve -config issuestats.toml`. The default dashboard is at [http://127.0.0.1:8080/](http://127.0.0.1:8080/).
+Copy `issuestats.example.toml` to `issuestats.toml` and edit the repository names, queries and labels. Start the service with `go run ./cmd/issuestats serve -config issuestats.toml`. The default dashboard is at [http://127.0.0.1:18080/](http://127.0.0.1:18080/).
 
 After each start, run the following on the server in a second terminal. Use a GitHub token with read access to the configured repositories. The hidden prompt keeps the token out of shell history and command arguments.
 
@@ -20,7 +20,7 @@ After each start, run the following on the server in a second terminal. Use a Gi
 python3 -c 'import getpass, json; print(json.dumps({"token": getpass.getpass("GitHub token: ")}))' |
   curl --fail --silent --show-error --request PUT \
     --header 'Content-Type: application/json' --data-binary @- \
-    http://127.0.0.1:8080/api/github-token
+    http://127.0.0.1:18080/api/github-token
 ```
 
 Repeat the request to rotate the token. HTTP 204 means the server accepted the value. GitHub checks it during the scan, so check the logs for access errors. A changed token cancels the running scan and starts a new one. The service keeps the token in memory only. Cached statistics remain available across restarts.

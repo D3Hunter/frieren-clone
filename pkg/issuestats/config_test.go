@@ -36,11 +36,21 @@ func TestLoadConfig(t *testing.T) {
 				if cfg.DBPath != filepath.Join(home, ".issuestats", "issuestats.db") {
 					t.Fatalf("db path = %q", cfg.DBPath)
 				}
-				if cfg.Listen != "127.0.0.1:8080" {
+				if cfg.Listen != "127.0.0.1:18080" {
 					t.Fatalf("listen = %q", cfg.Listen)
 				}
 				if cfg.Location == nil || cfg.Location.String() != "Asia/Shanghai" {
 					t.Fatalf("location = %v", cfg.Location)
+				}
+			},
+		},
+		{
+			name: "explicit listen address overrides default",
+			toml: "listen = '127.0.0.1:8080'\n" + repoQuery("label:type/bug"),
+			check: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if cfg.Listen != "127.0.0.1:8080" {
+					t.Fatalf("listen = %q", cfg.Listen)
 				}
 			},
 		},

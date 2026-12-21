@@ -68,7 +68,7 @@ func LoadConfig(path string) (Config, error) {
 	}
 	cfg.DBPath = expanded
 	if strings.TrimSpace(cfg.Listen) == "" {
-		cfg.Listen = "127.0.0.1:8080"
+		cfg.Listen = "127.0.0.1:18080"
 	}
 
 	loc, err := time.LoadLocation(cfg.Timezone)
