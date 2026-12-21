@@ -30,6 +30,7 @@ go.work.sum
 
 # env file
 .env
+config.toml
 prod.toml
 
 # Editor/IDE

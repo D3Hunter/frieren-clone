@@ -12,7 +12,7 @@ The library default chunk budget is `1380` runes. If you use a separate interact
 
 ## Issue statistics dashboard
 
-Copy `issuestats.example.toml` to `issuestats.toml` and edit the repository names, queries and labels. Start the service with `go run ./cmd/issuestats serve -config issuestats.toml`. The default dashboard is at [http://127.0.0.1:18080/](http://127.0.0.1:18080/).
+Copy `issuestats.example.toml` to `config.toml` and edit the repository names, queries and labels. Start the service with `go run ./cmd/issuestats serve`. It reads `config.toml` from the current directory by default. To keep using an existing `issuestats.toml`, add `-config issuestats.toml`. The default dashboard is at [http://127.0.0.1:18080/](http://127.0.0.1:18080/).
 
 After each start, run the following on the server in a second terminal. Use a GitHub token with read access to the configured repositories. The hidden prompt keeps the token out of shell history and command arguments.
 

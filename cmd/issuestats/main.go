@@ -37,7 +37,7 @@ func Run(args []string, logger *zap.Logger) int {
 	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	configPath := fs.String("config", "issuestats.toml", "config file")
+	configPath := fs.String("config", "config.toml", "config file")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, usage)
 		return 2
