@@ -3,8 +3,13 @@ week_start = "Friday"
 db_path = "~/.issuestats/issuestats.db"
 listen = "127.0.0.1:18080"
 
+# Optional Markdown alerts for newly critical open issues. Keep both values private.
+# lark_webhook_url = "https://open.feishu.cn/open-apis/bot/v2/hook/REPLACE_ME"
+# Set this when signature verification is enabled on the group bot.
+# lark_webhook_secret = "REPLACE_ME"
+
 [[repo]]
 name = "owner/name"
 query = 'label:type/bug'
-severity_labels = ["minor", "moderate", "major"]
+severity_labels = ["minor", "moderate", "major", "critical"]
 component_labels = ["sql", "storage", "planner"]

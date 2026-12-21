@@ -45,6 +45,29 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
+			name: "group webhook",
+			toml: "lark_webhook_url = ' https://open.feishu.cn/open-apis/bot/v2/hook/example '\n" +
+				"lark_webhook_secret = ' example-secret '\n" + repoQuery("label:bug"),
+			check: func(t *testing.T, cfg Config) {
+				if cfg.LarkWebhookURL != "https://open.feishu.cn/open-apis/bot/v2/hook/example" {
+					t.Error("webhook URL was not loaded")
+				}
+				if cfg.LarkWebhookSecret != "example-secret" {
+					t.Error("webhook secret was not loaded")
+				}
+			},
+		},
+		{
+			name:          "malformed webhook stays private",
+			toml:          "lark_webhook_url = 'bad%private'\n" + repoQuery("label:bug"),
+			wantErrSubstr: "lark_webhook_url",
+		},
+		{
+			name:          "require HTTPS for remote webhook",
+			toml:          "lark_webhook_url = 'http://example.com/hook'\n" + repoQuery("label:bug"),
+			wantErrSubstr: "https",
+		},
+		{
 			name: "explicit listen address overrides default",
 			toml: "listen = '127.0.0.1:8080'\n" + repoQuery("label:type/bug"),
 			check: func(t *testing.T, cfg Config) {

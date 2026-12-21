@@ -175,6 +175,8 @@ func refresh(ctx context.Context, cfg Config, client SearchClient, store *SQLite
 }
 
 func syncRepo(ctx context.Context, cfg Config, client SearchClient, store *SQLiteStore, repo readyRepo, now time.Time, rebuild bool, logger *zap.Logger) error {
+	// Init also scans the current week. Only incremental scans enable alerts.
+	repo.webhook = larkWebhook{url: cfg.LarkWebhookURL, secret: cfg.LarkWebhookSecret}
 	current := WeekContaining(now, cfg.Location, cfg.Weekday)
 	repoLog := logger.With(zap.String("repo", repo.cfg.Name))
 	first := WeekContaining(repo.initializedAt, cfg.Location, cfg.Weekday)
@@ -195,6 +197,7 @@ func syncRepo(ctx context.Context, cfg Config, client SearchClient, store *SQLit
 
 type readyRepo struct {
 	cfg            RepoConfig
+	webhook        larkWebhook
 	id             int64
 	initializedAt  time.Time
 	firstStatsWeek string
@@ -302,6 +305,7 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 	for _, issue := range fixedIssues {
 		events = append(events, WeekEvent{Number: issue.Number, Kind: "fixed", Labels: append([]string{}, issue.Labels...)})
 	}
+	var alerts []Issue
 	if err := store.Within(ctx, func(tx *Tx) error {
 		if _, err := tx.UpsertRepo(ctx, repo.cfg.Name, repo.cfg.Query); err != nil {
 			return err
@@ -335,6 +339,11 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 		}
 		stats := WeekStats{WeekStart: week.Key, NewCount: len(newIssues), FixedCount: len(fixedIssues), ScannedAt: &now}
 		if current {
+			var err error
+			alerts, err = tx.stageCriticalAlerts(ctx, repo, openIssues)
+			if err != nil {
+				return fmt.Errorf("stage critical issue alerts: %w", err)
+			}
 			// The open snapshot is replaced only for the week that is still in
 			// progress. A past week's open set was not observed at the time.
 			if err := tx.ReplaceSnapshotWithLinkedPR(ctx, repo.id, week.Key, openIssues, repo.cfg.SeverityLabels, linked); err != nil {
@@ -367,6 +376,9 @@ func syncWeek(ctx context.Context, store *SQLiteStore, client SearchClient, repo
 		fields = append(fields, zap.Int("open_count", len(openIssues)))
 	}
 	logger.Info("scanned week", fields...)
+	if len(alerts) > 0 {
+		store.deliverCriticalAlerts(ctx, repo, alerts, logger)
+	}
 	return nil
 }
 

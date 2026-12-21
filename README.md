@@ -28,3 +28,18 @@ Repeat the request to rotate the token. HTTP 204 means the server accepted the v
 The first scan backfills four calendar months for each new repository and updates existing repositories incrementally. Scans run every five minutes without overlapping. Failed scans retry automatically. The former `init` and `sync` commands are removed.
 
 The token endpoint accepts direct loopback requests only. Keep a loopback address reachable if you change `listen`, and exclude `/api/github-token` from any reverse proxy. Any local process that can reach the endpoint can change the token.
+
+### Critical issue alerts
+
+In the target Lark or Feishu group, open the custom bot's settings, enable signature verification and copy its webhook URL and signing secret. Set both values before the first `[[repo]]` in the private issue-stats config and restart the service. Keep the file readable only by the service account. The webhook selects one group for all configured repositories.
+
+```toml
+lark_webhook_url = "https://open.feishu.cn/open-apis/bot/v2/hook/REPLACE_ME"
+lark_webhook_secret = "REPLACE_ME"
+```
+
+The service posts Markdown cards directly over HTTPS. It signs each attempt with a current timestamp for Feishu to verify. Keep the server clock synchronized. Omit `lark_webhook_secret` for a bot with signature verification turned off. Omit `lark_webhook_url` or leave it empty to disable alerts.
+
+Initialization and historical backfill stay silent. Each subsequent scan compares open issues with the last saved open snapshot. An issue entering the critical set triggers one card with its title and GitHub link. This includes severity upgrades and issues reopened as critical. Severity follows the dashboard's label precedence and matches `severity/critical` or a configured `critical` label case-insensitively.
+
+Delivery failures appear in the logs. The next successful scan retries pending alerts while the issue is still open and critical. A webhook can deliver a duplicate if the server accepts the message but its response is lost.

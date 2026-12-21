@@ -126,6 +126,11 @@ CREATE TABLE IF NOT EXISTS repo_sync (
   repo_id INTEGER PRIMARY KEY REFERENCES repos(id),
   initialized_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pending_critical_alerts (
+  repo_id INTEGER NOT NULL REFERENCES repos(id),
+  number INTEGER NOT NULL,
+  PRIMARY KEY (repo_id, number)
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

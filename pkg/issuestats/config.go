@@ -25,13 +25,15 @@ type RepoConfig struct {
 
 // Config is the issuestats TOML file after defaults and validation.
 type Config struct {
-	Timezone  string         `toml:"timezone"`
-	WeekStart string         `toml:"week_start"`
-	DBPath    string         `toml:"db_path"`
-	Listen    string         `toml:"listen"`
-	Repos     []RepoConfig   `toml:"repo"`
-	Location  *time.Location `toml:"-"`
-	Weekday   time.Weekday   `toml:"-"`
+	Timezone          string         `toml:"timezone"`
+	WeekStart         string         `toml:"week_start"`
+	DBPath            string         `toml:"db_path"`
+	Listen            string         `toml:"listen"`
+	LarkWebhookURL    string         `toml:"lark_webhook_url"`
+	LarkWebhookSecret string         `toml:"lark_webhook_secret"`
+	Repos             []RepoConfig   `toml:"repo"`
+	Location          *time.Location `toml:"-"`
+	Weekday           time.Weekday   `toml:"-"`
 }
 
 var weekdayByName = map[string]time.Weekday{
@@ -86,6 +88,13 @@ func LoadConfig(path string) (Config, error) {
 
 	if _, _, err := net.SplitHostPort(cfg.Listen); err != nil {
 		return cfg, fmt.Errorf("listen %q: %w", cfg.Listen, err)
+	}
+	cfg.LarkWebhookURL = strings.TrimSpace(cfg.LarkWebhookURL)
+	cfg.LarkWebhookSecret = strings.TrimSpace(cfg.LarkWebhookSecret)
+	if cfg.LarkWebhookURL != "" {
+		if err := validateWebhookURL(cfg.LarkWebhookURL); err != nil {
+			return cfg, fmt.Errorf("lark_webhook_url: %w", err)
+		}
 	}
 	if len(cfg.Repos) == 0 {
 		return cfg, fmt.Errorf("repo is required")
