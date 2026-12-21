@@ -56,7 +56,9 @@ This repository rule overrides any default plan/spec output location suggested b
 
 - If the user's message clearly means "ship and reset" (for example `ship-and-reset`, `ship and reset`, `ship/reset`, or close variants), run this flow in one pass:
   1. On `main`, run verification (`go test ./...`) and stop if it fails.
-  2. Stage all changes and commit with a concise diff-based message if there are staged changes.
-  3. Fetch and prune remote branches, then fast-forward `main` from `origin/main`. Stop if the update cannot be completed cleanly.
-  4. Run `go test ./...` on the updated `main` and stop if it fails. Push `main` only after verification passes.
+  2. Stage all changes with `git add -A`. If there are no staged changes, skip to step 5.
+  3. Personally review the full staged diff and all newly added files for sensitive information before committing. Use context to distinguish real credentials, private URLs and personal or internal data from placeholders and synthetic examples. Check docs, fixtures, screenshots and generated files too. For code changes, trace where sensitive values could end up, including logs, errors, API responses and outbound messages. Consider who can see each destination. Automated scans cannot replace this review.
+  4. If you find a likely leak or cannot assess a file, stop before committing or pushing. Explain the risk and location without quoting sensitive values. Leave the changes intact. Otherwise, commit the reviewed changes with a concise diff-based message. Repeat the review if the index changes before the commit.
+  5. Fetch and prune remote branches, then fast-forward `main` from `origin/main`. Stop if the update cannot be completed cleanly.
+  6. Run `go test ./...` on the updated `main` and stop if it fails. Push `main` only after verification passes.
 - Do not open a pull request as part of this shortcut. Do not force-push or force-delete branches.
