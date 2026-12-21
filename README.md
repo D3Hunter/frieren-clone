@@ -14,7 +14,15 @@ The library default chunk budget is `1380` runes. If you use a separate interact
 
 Copy `issuestats.example.toml` to `config.toml` and edit the repository names, queries and labels. Start the service with `go run ./cmd/issuestats serve`. It reads `config.toml` from the current directory by default. To keep using an existing `issuestats.toml`, add `-config issuestats.toml`. The default dashboard is at [http://127.0.0.1:18080/](http://127.0.0.1:18080/).
 
-After each start, run the following on the server in a second terminal. Use a GitHub token with read access to the configured repositories. The hidden prompt keeps the token out of shell history and command arguments.
+### GitHub token
+
+To start collection automatically, set a GitHub token with read access to the configured repositories before the first `[[repo]]` in your private `config.toml`. Keep the file readable only by the service account.
+
+```toml
+github_token = "REPLACE_ME"
+```
+
+Omit `github_token` to serve cached data while waiting for a token. To supply one in memory or rotate it, run the following on the server in a second terminal. The hidden prompt keeps the token out of shell history and command arguments.
 
 ```sh
 python3 -c 'import getpass, json; print(json.dumps({"token": getpass.getpass("GitHub token: ")}))' |
@@ -23,7 +31,7 @@ python3 -c 'import getpass, json; print(json.dumps({"token": getpass.getpass("Gi
     http://127.0.0.1:18080/api/github-token
 ```
 
-Repeat the request to rotate the token. HTTP 204 means the server accepted the value. GitHub checks it during the scan, so check the logs for access errors. A changed token cancels the running scan and starts a new one. The service keeps the token in memory only. Cached statistics remain available across restarts.
+HTTP 204 means the service accepted the token. GitHub checks access during scans, so check the logs for authentication errors. A changed token cancels the running scan and starts a new one. Rotation only affects the running service. The next restart uses the configured token again.
 
 The first scan backfills four calendar months for each new repository and updates existing repositories incrementally. Scans run every five minutes without overlapping. Failed scans retry automatically. The former `init` and `sync` commands are removed.
 

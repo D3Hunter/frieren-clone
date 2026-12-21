@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -48,16 +49,61 @@ func webhookSignature(timestamp, secret string) string {
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func (hook larkWebhook) send(ctx context.Context, repo string, issue Issue) error {
-	// Keep the GitHub title in a plain-text element so it cannot create mentions or links.
-	card := map[string]any{
-		"schema": "2.0",
-		"body": map[string]any{"elements": []any{
-			map[string]string{"tag": "markdown", "content": fmt.Sprintf("**New critical issue**\n[%s#%d](%s)", repo, issue.Number, issue.URL)},
-			map[string]any{"tag": "div", "text": map[string]string{"tag": "plain_text", "content": issue.Title}},
-		}},
+func componentTagNames(labels, configured []string) []string {
+	names := Components(labels, configured)
+	if len(names) > 3 {
+		// Feishu displays only three header tags. Reserve the last for the remaining count.
+		names = append(names[:2], fmt.Sprintf("+%d", len(names)-2))
 	}
-	payload := map[string]any{"msg_type": "interactive", "card": card}
+	for i, label := range names {
+		if prefix, name, ok := strings.Cut(label, "/"); ok && strings.EqualFold(prefix, "component") && name != "" {
+			names[i] = name
+		}
+	}
+	return names
+}
+
+func criticalIssueCard(repo RepoConfig, issue Issue) map[string]any {
+	ref := fmt.Sprintf("%s#%d", repo.Name, issue.Number)
+	header := map[string]any{
+		"template": "red",
+		"icon":     map[string]string{"tag": "standard_icon", "token": "warning_outlined"},
+		"title":    map[string]string{"tag": "plain_text", "content": "New critical issue"},
+	}
+	var tags []map[string]any
+	for _, label := range componentTagNames(issue.Labels, repo.ComponentLabels) {
+		tags = append(tags, map[string]any{
+			"tag":   "text_tag",
+			"color": "blue",
+			"text":  map[string]string{"tag": "plain_text", "content": label},
+		})
+	}
+	if len(tags) > 0 {
+		header["text_tag_list"] = tags
+	}
+	return map[string]any{
+		"schema": "2.0",
+		"config": map[string]any{
+			"summary": map[string]string{"content": "Critical · " + ref + " · " + issue.Title},
+		},
+		"card_link": map[string]string{"url": issue.URL},
+		"header":    header,
+		"body": map[string]any{
+			"vertical_spacing": "6px",
+			"elements": []any{
+				// Keep GitHub titles literal so they cannot create mentions or links.
+				map[string]any{
+					"tag":  "div",
+					"text": map[string]string{"tag": "plain_text", "text_size": "heading-4", "content": issue.Title},
+				},
+				map[string]string{"tag": "markdown", "content": fmt.Sprintf("[%s ↗](%s)", ref, issue.URL)},
+			},
+		},
+	}
+}
+
+func (hook larkWebhook) send(ctx context.Context, repo RepoConfig, issue Issue) error {
+	payload := map[string]any{"msg_type": "interactive", "card": criticalIssueCard(repo, issue)}
 	if hook.secret != "" {
 		// Sign at delivery time so retries after a restart use a fresh timestamp.
 		timestamp := strconv.FormatInt(time.Now().Unix(), 10)

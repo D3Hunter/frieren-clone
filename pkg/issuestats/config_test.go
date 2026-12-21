@@ -1,12 +1,40 @@
 package issuestats
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+// TestConfigCredentialPrivacy keeps credentials out of JSON and config errors.
+func TestConfigCredentialPrivacy(t *testing.T) {
+	t.Parallel()
+	cfg := Config{
+		GitHubToken:       "private-token",
+		LarkWebhookURL:    "https://example.org/private-hook",
+		LarkWebhookSecret: "private-secret",
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "private-") {
+		t.Error("config JSON included credentials")
+	}
+
+	path := filepath.Join(t.TempDir(), "config.toml")
+	for _, value := range []string{"private-token", "'private-token with spaces'"} {
+		if err := os.WriteFile(path, []byte("github_token = "+value+"\n"+repoQuery("label:bug")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfig(path); err == nil || strings.Contains(err.Error(), "private-token") {
+			t.Error("expected a config error without the token")
+		}
+	}
+}
 
 func TestLoadConfig(t *testing.T) {
 	t.Parallel()
@@ -43,6 +71,20 @@ func TestLoadConfig(t *testing.T) {
 					t.Fatalf("location = %v", cfg.Location)
 				}
 			},
+		},
+		{
+			name: "configured GitHub token",
+			toml: "github_token = 'ghp_example'\n" + repoQuery("label:bug"),
+			check: func(t *testing.T, cfg Config) {
+				if cfg.GitHubToken != "ghp_example" {
+					t.Error("GitHub token was not loaded")
+				}
+			},
+		},
+		{
+			name:          "malformed GitHub token",
+			toml:          "github_token = 'ghp_invalid token'\n" + repoQuery("label:bug"),
+			wantErrSubstr: "github_token",
 		},
 		{
 			name: "group webhook",

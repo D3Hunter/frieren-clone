@@ -89,7 +89,7 @@ func (s *SQLiteStore) deliverCriticalAlerts(ctx context.Context, repo readyRepo,
 		if ctx.Err() != nil {
 			return
 		}
-		if err := repo.webhook.send(ctx, repo.cfg.Name, alert); err != nil {
+		if err := repo.webhook.send(ctx, repo.cfg, alert); err != nil {
 			logger.Warn("send critical issue alert", zap.Int("issue", alert.Number), zap.Error(err))
 			continue
 		}

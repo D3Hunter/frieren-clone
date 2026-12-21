@@ -1408,7 +1408,7 @@ async function load(repoChanged) {
   const waiting = summary.repos_needing_init.join(", ");
   pending.hidden = !summary.github_token_required && !waiting;
   if (summary.github_token_required) {
-    pending.textContent = "Sync paused. Set the GitHub token with PUT /api/github-token on the server.";
+    pending.textContent = "Sync paused. Set a GitHub token with PUT /api/github-token on the server or configure github_token and restart.";
   } else if (waiting) {
     pending.textContent = "Waiting for the first sync of " + waiting + ".";
   }

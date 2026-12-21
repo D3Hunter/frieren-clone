@@ -140,12 +140,21 @@ func (h *pageHandler) load(ctx context.Context) (StoredRows, error) {
 	return h.store.LoadRows(ctx)
 }
 
-// Serve opens the database, serves cached stats and starts collection when
-// the operator supplies a token. A calendar mismatch fails before binding.
+// Serve starts collection with the configured GitHub token, or serves cached
+// stats until the operator supplies a token through the local endpoint.
 func Serve(ctx context.Context, cfg Config, configPath string, logger *zap.Logger) error {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
+	return serve(ctx, cfg, configPath, logger, func(token string) *GitHubClient {
+		return NewGitHubClient(token, &http.Client{Timeout: time.Minute}, nil, logger)
+	})
+}
+
+func serve(ctx context.Context, cfg Config, configPath string, logger *zap.Logger, newClient func(string) *GitHubClient) error {
+	// Keep the credential out of the dashboard and subsequent refresh config.
+	worker := &syncWorker{token: cfg.GitHubToken}
+	cfg.GitHubToken = ""
 	store, err := Open(cfg.DBPath)
 	if err != nil {
 		return err
@@ -159,16 +168,15 @@ func Serve(ctx context.Context, cfg Config, configPath string, logger *zap.Logge
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", cfg.Listen, err)
 	}
-	logger.Info("serving, waiting for PUT /api/github-token", zap.String("listen", ln.Addr().String()), zap.String("config", configPath))
+	logger.Info("serving issue stats", zap.String("listen", ln.Addr().String()), zap.String("config", configPath),
+		zap.Bool("github_token_required", !worker.configured()))
 
-	worker := &syncWorker{}
 	workerCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		worker.run(workerCtx, syncInterval, func(pass context.Context, token string) {
-			client := NewGitHubClient(token, &http.Client{Timeout: time.Minute}, nil, logger)
-			if err := refresh(pass, cfg, client, store, time.Now(), logger); err != nil && pass.Err() == nil {
+			if err := refresh(pass, cfg, newClient(token), store, time.Now(), logger); err != nil && pass.Err() == nil {
 				logger.Error("issue stats refresh failed", zap.Error(err))
 			}
 		})

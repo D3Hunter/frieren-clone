@@ -29,8 +29,9 @@ type Config struct {
 	WeekStart         string         `toml:"week_start"`
 	DBPath            string         `toml:"db_path"`
 	Listen            string         `toml:"listen"`
-	LarkWebhookURL    string         `toml:"lark_webhook_url"`
-	LarkWebhookSecret string         `toml:"lark_webhook_secret"`
+	GitHubToken       string         `toml:"github_token" json:"-"`
+	LarkWebhookURL    string         `toml:"lark_webhook_url" json:"-"`
+	LarkWebhookSecret string         `toml:"lark_webhook_secret" json:"-"`
 	Repos             []RepoConfig   `toml:"repo"`
 	Location          *time.Location `toml:"-"`
 	Weekday           time.Weekday   `toml:"-"`
@@ -51,7 +52,14 @@ var weekdayByName = map[string]time.Weekday{
 func LoadConfig(path string) (Config, error) {
 	var cfg Config
 	if _, err := toml.DecodeFile(path, &cfg); err != nil {
+		// Parse errors may quote malformed credentials from the input.
+		if parse, ok := err.(toml.ParseError); ok {
+			return Config{}, fmt.Errorf("decode config: invalid TOML on line %d", parse.Position.Line)
+		}
 		return Config{}, fmt.Errorf("decode config: %w", err)
+	}
+	if cfg.GitHubToken != "" && !validToken(cfg.GitHubToken) {
+		return Config{}, fmt.Errorf("github_token must contain only visible ASCII characters without spaces")
 	}
 	if strings.TrimSpace(cfg.Timezone) == "" {
 		cfg.Timezone = "Asia/Shanghai"

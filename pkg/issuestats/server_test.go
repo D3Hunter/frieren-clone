@@ -141,6 +141,35 @@ func TestServer(t *testing.T) {
 	}
 }
 
+// TestConfiguredToken checks that the first GitHub request is an authenticated issue search.
+func TestConfiguredToken(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t, mustLoc(t))
+	cfg.DBPath = filepath.Join(t.TempDir(), "stats.db")
+	cfg.Listen = "127.0.0.1:0"
+	cfg.GitHubToken = "github_pat_example"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/search/issues" || r.Header.Get("Authorization") != "Bearer "+cfg.GitHubToken {
+			t.Error("expected an issue search with the configured token")
+		}
+		cancel()
+	}))
+	defer github.Close()
+	err := serve(ctx, cfg, "config.toml", zap.NewNop(), func(token string) *GitHubClient {
+		client := NewGitHubClient(token, github.Client(), nil, nil)
+		client.baseURL = github.URL
+		return client
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() != context.Canceled {
+		t.Fatal("configured token did not start collection")
+	}
+}
+
 func TestServeSettingsMismatch(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

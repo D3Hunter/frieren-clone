@@ -3,6 +3,9 @@ week_start = "Friday"
 db_path = "~/.issuestats/issuestats.db"
 listen = "127.0.0.1:18080"
 
+# Optional. Set a token to start collection immediately or supply it via PUT /api/github-token.
+# github_token = "REPLACE_ME"
+
 # Optional Markdown alerts for newly critical open issues. Keep both values private.
 # lark_webhook_url = "https://open.feishu.cn/open-apis/bot/v2/hook/REPLACE_ME"
 # Set this when signature verification is enabled on the group bot.
