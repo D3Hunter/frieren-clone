@@ -601,7 +601,7 @@ function fillWeeks(weeks) {
     option.textContent = weekRange(week.week_start);
     weekSelect.appendChild(option);
   });
-  weekSelect.value = weekSelect.children.some(function (option) { return option.value === requested; }) ? requested : "current";
+  weekSelect.value = Array.from(weekSelect.children).some(function (option) { return option.value === requested; }) ? requested : "current";
 }
 
 function signedNetFlow(incoming, resolved) {

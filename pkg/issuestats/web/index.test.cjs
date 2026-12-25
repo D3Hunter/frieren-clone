@@ -775,6 +775,19 @@ test('week menu defaults to current and requests a selected older week', async (
   assert.doesNotMatch(request, /week=/);
 });
 
+test('week menu accepts a browser HTMLCollection for its options', () => {
+  const page = pageHarness();
+  const week = page.element('week');
+  let options = [];
+  Object.defineProperty(week, 'children', {
+    get() { return { [Symbol.iterator]: function* () { yield* options; } }; },
+  });
+  week.replaceChildren = (...children) => { options = children; };
+  week.appendChild = (child) => { options.push(child); };
+  page.context.fillWeeks([{ week_start: '2026-12-18' }, { week_start: '2026-12-25' }]);
+  assert.deepEqual(options.map((option) => option.value), ['current', '2026-12-18']);
+});
+
 test('historical cards compare with the week immediately before the selection', () => {
   const page = pageHarness();
   page.context.renderCards({ week_start: '2026-12-11', existing_open: 10,
