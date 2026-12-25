@@ -27,6 +27,34 @@ func TestSummarizeMultipleSeverities(t *testing.T) {
 	}
 }
 
+func TestSummarizeWeekUsesHistoricalDetails(t *testing.T) {
+	t.Parallel()
+	cfg, rows, now := summaryFixture()
+	rows.Snapshots["owner/a"] = append(rows.Snapshots["owner/a"], StoredSnapshot{WeekStart: "2026-12-04", Number: 6, Severity: stringPtr("major")})
+	rows.Stats["owner/a"] = append(rows.Stats["owner/a"], WeekStats{WeekStart: "2026-12-04", OpenCount: intPtr(1)})
+	got, err := SummarizeWeek(cfg, "all", "all", "2026-12-04", now, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.WeekStart != "2026-12-04" || got.ExistingOpen == nil || *got.ExistingOpen != 1 || got.NewThisWeek != 1 || got.FixedThisWeek != 0 {
+		t.Fatalf("historical totals = week %s open %v new %d fixed %d", got.WeekStart, got.ExistingOpen, got.NewThisWeek, got.FixedThisWeek)
+	}
+	if !reflect.DeepEqual(listedNumbers(got), []int{6}) || !got.Issues[0].Open || !got.Issues[0].New {
+		t.Fatalf("historical issues = %+v", got.Issues)
+	}
+	if severityValue(t, got, "major") != 1 || got.Issues[0].Severity != "major" {
+		t.Fatalf("historical snapshot severity = %+v, issue = %+v", got.SeverityOpen, got.Issues[0])
+	}
+	if len(got.Weeks) != 2 || got.Weeks[1].WeekStart != "2026-12-11" {
+		t.Fatalf("history was truncated: %+v", got.Weeks)
+	}
+	for _, key := range []string{"bad", "2026-12-05", "2026-12-18", "2026-11-27"} {
+		if _, err := SummarizeWeek(cfg, "all", "all", key, now, rows); err == nil {
+			t.Fatalf("accepted invalid week %s", key)
+		}
+	}
+}
+
 func TestSummarizeRepoRefreshTimes(t *testing.T) {
 	t.Parallel()
 	cfg, rows, now := summaryFixture()

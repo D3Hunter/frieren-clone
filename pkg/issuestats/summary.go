@@ -158,6 +158,11 @@ type selection struct {
 
 // Summarize builds the page numbers from stored rows and the current config.
 func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, rows StoredRows) (Summary, error) {
+	return SummarizeWeek(cfg, repoFilter, severityFilter, "", now, rows)
+}
+
+// SummarizeWeek builds the page numbers for a selected week, or the current week when weekKey is empty.
+func SummarizeWeek(cfg Config, repoFilter, severityFilter, weekKey string, now time.Time, rows StoredRows) (Summary, error) {
 	selected, err := prepareSelection(cfg, repoFilter, severityFilter, rows)
 	if err != nil {
 		return Summary{}, err
@@ -171,12 +176,40 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 	}
 
 	current := WeekContaining(now, cfg.Location, cfg.Weekday)
+	selectedWeek := current
+	if weekKey != "" {
+		start, err := time.ParseInLocation("2006-01-02", weekKey, cfg.Location)
+		if err != nil || start.Format("2006-01-02") != weekKey {
+			return Summary{}, fmt.Errorf("invalid week %q", weekKey)
+		}
+		selectedWeek = WeekContaining(start, cfg.Location, cfg.Weekday)
+		if selectedWeek.Key != weekKey || selectedWeek.Start.After(current.Start) {
+			return Summary{}, fmt.Errorf("invalid week %q", weekKey)
+		}
+		first := initWeek(selected.initialized[0], rows, cfg)
+		for _, repo := range selected.initialized[1:] {
+			week := initWeek(repo, rows, cfg)
+			if week.Start.Before(first.Start) {
+				first = week
+			}
+		}
+		if selectedWeek.Start.Before(first.Start) {
+			return Summary{}, fmt.Errorf("invalid week %q", weekKey)
+		}
+	}
+	// Repos initialized later cannot contribute to an earlier selected week's detail counts.
+	detailRepos := make([]RepoConfig, 0, len(selected.initialized))
+	for _, repo := range selected.initialized {
+		if !initWeek(repo, rows, cfg).Start.After(selectedWeek.Start) {
+			detailRepos = append(detailRepos, repo)
+		}
+	}
 	issuesByRepo := indexIssues(rows.Issues)
 	snapshots := map[string][]Issue{}
 	snapshotKnown := map[string]bool{}
 	openKnown := true
-	for _, repo := range selected.initialized {
-		found, known, err := snapshotIssues(repo, current.Key, rows, issuesByRepo[repo.Name])
+	for _, repo := range detailRepos {
+		found, known, err := snapshotIssues(repo, selectedWeek.Key, selectedWeek.Key != current.Key, rows, issuesByRepo[repo.Name])
 		if err != nil {
 			return Summary{}, err
 		}
@@ -187,27 +220,31 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 		snapshots[repo.Name] = found
 	}
 	linkedKnown := openKnown
-	ownershipKnown := openKnown
-	for _, repo := range selected.initialized {
-		stats, ok := findStats(rows.Stats[repo.Name], current.Key)
+	// Ownership is read from the latest issue row, so past snapshots cannot prove historical owners.
+	ownershipKnown := openKnown && selectedWeek.Key == current.Key
+	for _, repo := range detailRepos {
+		if selectedWeek.Key != current.Key {
+			break
+		}
+		stats, ok := findStats(rows.Stats[repo.Name], selectedWeek.Key)
 		if !ok || !stats.OwnershipRecorded {
 			// Legacy snapshots have no reliable ownership status, even when empty.
 			ownershipKnown = false
 			continue
 		}
 		if !snapshotKnown[repo.Name] {
-			return Summary{}, fmt.Errorf("repo %s week %s has ownership marker without a known open snapshot", repo.Name, current.Key)
+			return Summary{}, fmt.Errorf("repo %s week %s has ownership marker without a known open snapshot", repo.Name, selectedWeek.Key)
 		}
 		for _, issue := range snapshots[repo.Name] {
 			if issue.Assignees == nil || issue.PRAuthor == nil {
 				// A completed snapshot promises both arrays, including known-empty arrays.
-				return Summary{}, fmt.Errorf("repo %s week %s snapshot issue %d has incomplete ownership arrays", repo.Name, current.Key, issue.Number)
+				return Summary{}, fmt.Errorf("repo %s week %s snapshot issue %d has incomplete ownership arrays", repo.Name, selectedWeek.Key, issue.Number)
 			}
 		}
 	}
 	linkedByRepo := map[string]map[int]bool{}
-	for _, repo := range selected.initialized {
-		stats, ok := findStats(rows.Stats[repo.Name], current.Key)
+	for _, repo := range detailRepos {
+		stats, ok := findStats(rows.Stats[repo.Name], selectedWeek.Key)
 		if !ok || !stats.LinkedPRRecorded {
 			// Snapshots saved before linked PR collection have no reliable zero count.
 			linkedKnown = false
@@ -215,12 +252,12 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 		}
 		linkedByRepo[repo.Name] = map[int]bool{}
 		for _, snap := range rows.Snapshots[repo.Name] {
-			if snap.WeekStart != current.Key {
+			if snap.WeekStart != selectedWeek.Key {
 				continue
 			}
 			if snap.LinkedPR == nil {
 				// A completed snapshot promises a value for every open issue.
-				return Summary{}, fmt.Errorf("repo %s week %s snapshot issue %d has no saved linked PR flag", repo.Name, current.Key, snap.Number)
+				return Summary{}, fmt.Errorf("repo %s week %s snapshot issue %d has no saved linked PR flag", repo.Name, selectedWeek.Key, snap.Number)
 			}
 			linkedByRepo[repo.Name][snap.Number] = *snap.LinkedPR
 		}
@@ -231,7 +268,7 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 		Repo:               selected.repoName,
 		Severity:           selected.severity,
 		SelectedSeverities: selected.selectedSeverities,
-		WeekStart:          current.Key,
+		WeekStart:          selectedWeek.Key,
 		ReposNeedingInit:   selected.needing,
 		Repos:              selected.repos,
 		NewBySeverity:      zeroCounts(selected.severities),
@@ -256,7 +293,7 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 	}
 	if openKnown {
 		total := 0
-		for _, repo := range selected.initialized {
+		for _, repo := range detailRepos {
 			for _, issue := range snapshots[repo.Name] {
 				severity := canonical(Severity(issue.Labels, repo.SeverityLabels), selected.severities)
 				if severity != "" {
@@ -396,7 +433,7 @@ func Summarize(cfg Config, repoFilter, severityFilter string, now time.Time, row
 			if week.Start.Before(initWeek(repo, rows, cfg).Start) {
 				continue
 			}
-			if err := addWeekEvents(week, current, repo, rows.Events[repo.Name], issuesByRepo[repo.Name], selected, &movement, componentRows, &summary, list); err != nil {
+			if err := addWeekEvents(week, selectedWeek, repo, rows.Events[repo.Name], issuesByRepo[repo.Name], selected, &movement, componentRows, &summary, list); err != nil {
 				return Summary{}, err
 			}
 			stats, ok := statsByRepoWeek[repo.Name][week.Key]
@@ -594,7 +631,7 @@ func addWeekEvents(week, current Week, repo RepoConfig, events []StoredEvent, is
 			if severity != "" {
 				summary.NewBySeverity[severity]++
 			}
-			list.record(repo, issue, selected, "new")
+			list.record(repo, classified, selected, "new")
 			for _, name := range names {
 				rows[name].New++
 				if severity != "" {
@@ -618,7 +655,7 @@ func addWeekEvents(week, current Week, repo RepoConfig, events []StoredEvent, is
 			if severity != "" {
 				summary.FixedBySeverity[severity]++
 			}
-			list.record(repo, issue, selected, "fixed")
+			list.record(repo, classified, selected, "fixed")
 			for _, name := range names {
 				rows[name].Fixed++
 				if severity != "" {
@@ -819,18 +856,38 @@ func uniqueNames(labels []string) []string {
 	return out
 }
 
-func snapshotIssues(repo RepoConfig, week string, rows StoredRows, issues map[int]Issue) ([]Issue, bool, error) {
-	var numbers []int
+func snapshotIssues(repo RepoConfig, week string, useSavedSeverity bool, rows StoredRows, issues map[int]Issue) ([]Issue, bool, error) {
+	var snapshots []StoredSnapshot
 	for _, snap := range rows.Snapshots[repo.Name] {
 		if snap.WeekStart == week {
-			numbers = append(numbers, snap.Number)
+			snapshots = append(snapshots, snap)
 		}
 	}
-	found := make([]Issue, 0, len(numbers))
-	for _, number := range numbers {
-		issue, ok := issues[number]
+	found := make([]Issue, 0, len(snapshots))
+	for _, snap := range snapshots {
+		issue, ok := issues[snap.Number]
 		if !ok {
-			return nil, false, fmt.Errorf("repo %s snapshot %s issue %d has no issue row", repo.Name, week, number)
+			return nil, false, fmt.Errorf("repo %s snapshot %s issue %d has no issue row", repo.Name, week, snap.Number)
+		}
+		if useSavedSeverity && snap.Severity != nil {
+			// Saved classification belongs to this week; live labels may have changed since then.
+			labels := make([]string, 0, len(issue.Labels)+1)
+			for _, label := range issue.Labels {
+				isSeverity := false
+				for _, name := range repo.SeverityLabels {
+					if strings.EqualFold(name, label) {
+						isSeverity = true
+						break
+					}
+				}
+				if !isSeverity {
+					labels = append(labels, label)
+				}
+			}
+			if *snap.Severity != "" {
+				labels = append(labels, *snap.Severity)
+			}
+			issue.Labels = labels
 		}
 		found = append(found, issue)
 	}

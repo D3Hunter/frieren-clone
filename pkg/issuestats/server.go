@@ -124,9 +124,13 @@ func (h *pageHandler) summary(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	summary, err := Summarize(h.cfg, r.URL.Query().Get("repo"), r.URL.Query().Get("severity"), h.now(), rows)
+	summary, err := SummarizeWeek(h.cfg, r.URL.Query().Get("repo"), r.URL.Query().Get("severity"), r.URL.Query().Get("week"), h.now(), rows)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		if strings.HasPrefix(err.Error(), "invalid week ") {
+			status = http.StatusBadRequest
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
 	summary.TokenRequired = tokenRequired

@@ -39,7 +39,7 @@ function pageHarness() {
       this.dataset = {};
       this.hidden = false;
       this.textContent = '';
-      this.value = id === 'issue-set' ? 'open' : 'all';
+      this.value = id === 'issue-set' ? 'open' : id === 'week' ? 'current' : 'all';
       this.classList = { add() {}, remove() {}, toggle() {} };
     }
     replaceChildren(...children) { this.children = children; }
@@ -752,6 +752,40 @@ test('weekly count cards show the inclusive date range', () => {
   assert.ok(!cards[0].children.some((child) => child.className === 'week-range'), 'the open count has no week range');
   assert.equal(cards[1].children[2].textContent, '2026-12-25 to 2026-12-31');
   assert.equal(cards[2].children[2].textContent, '2026-12-25 to 2026-12-31');
+});
+
+test('week menu defaults to current and requests a selected older week', async () => {
+  const page = pageHarness();
+  page.context.fillWeeks([
+    { week_start: '2026-12-04' }, { week_start: '2026-12-11' }, { week_start: '2026-12-18' },
+  ]);
+  const week = page.element('week');
+  assert.equal(week.value, 'current');
+  assert.deepEqual(week.children.map((option) => option.value), ['current', '2026-12-11', '2026-12-04']);
+  week.value = '2026-12-04';
+  let request;
+  page.context.fetch = async (url) => {
+    request = url;
+    return { ok: true, json: async () => ({ initialized: false, repo: 'all', repos: [], repos_needing_init: [] }) };
+  };
+  await week.listeners.get('change')();
+  assert.match(request, /week=2026-12-04/);
+  week.value = 'current';
+  await week.listeners.get('change')();
+  assert.doesNotMatch(request, /week=/);
+});
+
+test('historical cards compare with the week immediately before the selection', () => {
+  const page = pageHarness();
+  page.context.renderCards({ week_start: '2026-12-11', existing_open: 10,
+    new_this_week: 8, fixed_this_week: 4, severity_open: [], weeks: [
+      { week_start: '2026-12-04', new_total: 5, fixed_total: 6 },
+      { week_start: '2026-12-11', new_total: 8, fixed_total: 4 },
+      { week_start: '2026-12-18', new_total: 20, fixed_total: 10 },
+    ] });
+  const cards = page.element('totals').children;
+  assert.match(cards[1].children.map((child) => child.textContent).join(' '), /↑ 3 from previous week/);
+  assert.match(cards[2].children.map((child) => child.textContent).join(' '), /↓ 2 from previous week/);
 });
 
 test('headline distinguishes signed weekly net flow from the open snapshot', () => {

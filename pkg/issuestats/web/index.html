@@ -29,7 +29,7 @@
   .sync-status { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.35; }
   .sync-status-row { display: inline-block; }
   h2 { margin: 0 0 14px; font-size: 15px; letter-spacing: -0.02em; }
-  .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 0 1 410px; min-width: 0; gap: 10px; }
+  .filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); flex: 0 1 620px; min-width: 0; gap: 10px; }
   .filters > * { min-width: 0; }
   .filters select { width: 100%; min-width: 0; }
   .severity-filter { position: relative; width: 100%; min-width: 0; }
@@ -261,6 +261,8 @@
     header, .kpis, .trend-grid { display: grid; grid-template-columns: 1fr; }
     main { padding: 20px 14px 40px; }
     .filters { width: 100%; }
+    .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .filters > :first-child { grid-column: 1 / -1; }
     .filters select { padding-left: 9px; padding-right: 28px; background-position: right 8px center; }
     .severity-filter summary { padding-left: 9px; padding-right: 9px; white-space: nowrap; }
     .kpi { justify-content: start; }
@@ -289,6 +291,9 @@
       <p id="sync-status" class="sync-status" aria-label="Data freshness" hidden></p>
     </div>
     <div class="filters">
+      <label>Week
+        <select id="week"><option value="current">Current week</option></select>
+      </label>
       <label>Repo
         <select id="repo"><option value="all">All repos</option></select>
       </label>
@@ -380,6 +385,7 @@ tip.className = "tip";
 tip.hidden = true;
 document.body.appendChild(tip);
 const repoSelect = document.getElementById("repo");
+const weekSelect = document.getElementById("week");
 const severitySelect = document.getElementById("severity");
 let currentSummary = null;
 let issueComponent = "";
@@ -582,6 +588,22 @@ function weekRange(weekStart) {
   return weekStart + " to " + end.toISOString().slice(0, 10);
 }
 
+function fillWeeks(weeks) {
+  const requested = weekSelect.value || "current";
+  weekSelect.replaceChildren();
+  const current = document.createElement("option");
+  current.value = "current";
+  current.textContent = "Current week";
+  weekSelect.appendChild(current);
+  (weeks || []).slice(0, -1).reverse().forEach(function (week) {
+    const option = document.createElement("option");
+    option.value = week.week_start;
+    option.textContent = weekRange(week.week_start);
+    weekSelect.appendChild(option);
+  });
+  weekSelect.value = weekSelect.children.some(function (option) { return option.value === requested; }) ? requested : "current";
+}
+
 function signedNetFlow(incoming, resolved) {
   if (!Number.isFinite(incoming) || !Number.isFinite(resolved)) return null;
   const difference = incoming - resolved;
@@ -589,9 +611,11 @@ function signedNetFlow(incoming, resolved) {
     : difference < 0 ? "\u2212" + formatCount(-difference) : "0";
 }
 
-function previousWeekComparison(current, weeks, field) {
-  if (!Number.isFinite(current) || !weeks || weeks.length < 2) return "";
-  const previous = weeks[weeks.length - 2][field];
+function previousWeekComparison(current, weeks, field, weekStart) {
+  if (!Number.isFinite(current) || !weeks) return "";
+  const index = weeks.findIndex(function (week) { return week.week_start === weekStart; });
+  if (index < 1) return "";
+  const previous = weeks[index - 1][field];
   if (!Number.isFinite(previous)) return "";
   const change = current - previous;
   if (change === 0) return "same as previous week";
@@ -636,7 +660,8 @@ function renderCards(summary) {
   const totals = document.getElementById("totals");
   totals.replaceChildren();
   headlineButtons = new Map();
-  [["open bugs", summary.existing_open, "kpi kpi-open", false], ["new this week", summary.new_this_week, "kpi kpi-new", true], ["fixed this week", summary.fixed_this_week, "kpi kpi-fixed", true]].forEach(function (pair) {
+  const weekLabel = weekSelect.value === "current" ? "this week" : "selected week";
+  [["open bugs", summary.existing_open, "kpi kpi-open", false], ["new " + weekLabel, summary.new_this_week, "kpi kpi-new", true], ["fixed " + weekLabel, summary.fixed_this_week, "kpi kpi-fixed", true]].forEach(function (pair) {
     const card = document.createElement("div");
     card.className = pair[2];
     const kind = pair[2] === "kpi kpi-open" ? "open" : pair[2] === "kpi kpi-new" ? "new" : "fixed";
@@ -658,9 +683,9 @@ function renderCards(summary) {
       if (flow !== null) {
         const net = document.createElement("small");
         net.className = "net-flow" + (flow.startsWith("\u2212") ? " is-negative" : "");
-        net.textContent = flow + " net flow this week · "
+        net.textContent = flow + " net flow " + weekLabel + " · "
           + formatCount(summary.new_this_week) + " new − " + formatCount(summary.fixed_this_week) + " fixed";
-        net.title = "New bugs minus fixed bugs this week; this is not a change in open snapshots.";
+        net.title = "New bugs minus fixed bugs for the selected week; this is not a change in open snapshots.";
         card.appendChild(net);
       }
     }
@@ -669,7 +694,7 @@ function renderCards(summary) {
       range.className = "week-range";
       range.textContent = weekRange(summary.week_start);
       card.appendChild(range);
-      const comparison = previousWeekComparison(pair[1], summary.weeks, pair[2] === "kpi kpi-new" ? "new_total" : "fixed_total");
+      const comparison = previousWeekComparison(pair[1], summary.weeks, pair[2] === "kpi kpi-new" ? "new_total" : "fixed_total", summary.week_start);
       if (comparison) {
         const detail = document.createElement("small");
         detail.className = "week-comparison";
@@ -853,7 +878,8 @@ function renderOwnership(summary) {
   empty.textContent = empty.hidden ? "" : "No owners in this selection";
   note.textContent = ownership
     ? "Person counts may overlap when an issue has multiple owners."
-    : "Ownership unavailable until a current-week sync records assignment.";
+    : weekSelect.value === "current" ? "Ownership unavailable until a current-week sync records assignment."
+      : "Historical ownership was not saved for this week.";
 }
 
 function issueOwner(issue) {
@@ -935,7 +961,8 @@ function renderIssues() {
     if (wasOpen && (missingSelectedComponent || missingSelectedOwner || missingSelectedCard)) repoSelect.focus();
     return;
   }
-  const cardName = issueCardSelection && { open: "Open bugs", new: "New this week", fixed: "Fixed this week" }[issueCardSelection.kind];
+  const period = weekSelect.value === "current" ? "this week" : "selected week";
+  const cardName = issueCardSelection && { open: "Open bugs", new: "New " + period, fixed: "Fixed " + period }[issueCardSelection.kind];
   document.getElementById("issue-name").textContent = issueOwnerLogin ? "@" + issueOwnerLogin
     : issueCardSelection ? cardName + (issueCardSelection.severity ? " · " + labelName(issueCardSelection.severity) : "")
       : labelName(issueComponent);
@@ -1242,6 +1269,7 @@ function renderCurrentSeverity(summary) {
   const mix = document.getElementById("severity-mix");
   const context = document.getElementById("severity-context");
   const totalLabel = document.getElementById("severity-total");
+  const period = weekSelect.value === "current" ? "current" : "selected";
   const current = (summary.severity_weeks || []).find(function (week) {
     return week.week_start === summary.week_start;
   });
@@ -1263,7 +1291,9 @@ function renderCurrentSeverity(summary) {
   const selectedNames = selectedSeverityNames(summary);
   context.textContent = "All severities for selected repos"
     + (selectedNames.length ? " · " + selectedNames.map(labelName).join(", ") + " selected" : "")
-    + (complete ? "" : ". Complete current mix unavailable until a current-week sync. Named counts are shown where known.");
+    + (complete ? "" : period === "current"
+      ? ". Complete current mix unavailable until a current-week sync. Named counts are shown where known."
+      : ". Complete selected mix unavailable until a sync for that week. Named counts are shown where known.");
   totalLabel.textContent = complete ? formatCount(total) + " open bugs" : "";
   mix.replaceChildren();
   mix.hidden = !complete || total === 0;
@@ -1291,8 +1321,8 @@ function renderCurrentSeverity(summary) {
     card.append(mark, value, label);
     cards.appendChild(card);
   });
-  mix.setAttribute("aria-label", complete ? "Current severity mix, " + formatCount(total) + " open bugs"
-    : "Current severity mix unavailable");
+  mix.setAttribute("aria-label", complete ? (period === "current" ? "Current" : "Selected week") + " severity mix, " + formatCount(total) + " open bugs"
+    : (period === "current" ? "Current" : "Selected week") + " severity mix unavailable");
 }
 
 function renderPrimaryComponents(summary) {
@@ -1375,6 +1405,7 @@ async function load(repoChanged) {
   const params = new URLSearchParams();
   params.set("repo", repoSelect.value || "all");
   params.set("severity", severitySelect.value || "all");
+  if (weekSelect.value && weekSelect.value !== "current") params.set("week", weekSelect.value);
   const pending = document.getElementById("pending");
   let summary;
   try {
@@ -1387,6 +1418,11 @@ async function load(repoChanged) {
       const invalidSeverity = response.status === 400 && message.startsWith("unknown severity ");
       if (repoChanged && invalidSeverity && (severitySelect.value || "all") !== "all") {
         severitySelect.value = "all";
+        return load(false);
+      }
+      if (repoChanged && response.status === 400 && message.startsWith("invalid week ")) {
+        // The newly selected repo may have been initialized after the chosen historical week.
+        weekSelect.value = "current";
         return load(false);
       }
       pending.hidden = false;
@@ -1428,6 +1464,7 @@ async function load(repoChanged) {
     issueComponent = "";
     renderIssues();
     fillSeverities([], "all");
+    fillWeeks([]);
     document.getElementById("dashboard").hidden = true;
     document.getElementById("open-note").hidden = true;
     return;
@@ -1439,6 +1476,7 @@ async function load(repoChanged) {
     return load();
   }
   fillSeverities(names, selectedSeverityNames(summary));
+  fillWeeks(summary.weeks);
   document.getElementById("dashboard").hidden = false;
   renderOpenNote(summary);
   renderCards(summary);
@@ -1451,6 +1489,7 @@ async function load(repoChanged) {
 }
 
 repoSelect.addEventListener("change", function () { load(true); });
+weekSelect.addEventListener("change", function () { return load(false); });
 severitySelect.addEventListener("change", function () { return load(false); });
 document.getElementById("movement-history").addEventListener("click", function () {
   movementFullHistory = !movementFullHistory;

@@ -104,6 +104,12 @@ func TestServer(t *testing.T) {
 	full := openTestStore(t)
 	writeRows(t, full, cfg, rows)
 	fullHandler := NewHandler(cfg, "issuestats.toml", full, func() time.Time { return now })
+	for _, week := range []string{"2026-12-05", "2026-12-18", "2026-11-27"} {
+		body, code = get(fullHandler, "/api/summary?week="+week)
+		if code != http.StatusBadRequest || !strings.Contains(body, "invalid week") {
+			t.Fatalf("invalid week %s: %d %s", week, code, body)
+		}
+	}
 	omitted, code := get(fullHandler, "/api/summary?repo=all")
 	explicit, explicitCode := get(fullHandler, "/api/summary?repo=all&severity=all")
 	if code != http.StatusOK || explicitCode != http.StatusOK {
