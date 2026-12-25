@@ -13,7 +13,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function pageHarness() {
+function pageHarness(initialURL = 'http://example.test/') {
   const elements = new Map();
   const listeners = new Map();
   const windowListeners = new Map();
@@ -52,10 +52,21 @@ function pageHarness() {
     getBoundingClientRect() { return { left: 0, top: 0, width: 10, height: 10 }; }
   }
   document.body = new Element('body');
+  const window = {
+    location: new URL(initialURL),
+    setTimeout(callback, delay) { this.reload = callback; this.delay = delay; },
+    innerWidth: 800, innerHeight: 600,
+    addEventListener(type, callback) { windowListeners.set(type, callback); },
+  };
+  window.history = {
+    calls: [],
+    pushState(_state, _title, url) { this.calls.push(['push', url]); window.location = new URL(url, window.location.href); },
+    replaceState(_state, _title, url) { this.calls.push(['replace', url]); window.location = new URL(url, window.location.href); },
+  };
   const context = vm.createContext({
     document,
-    window: { setTimeout(callback, delay) { this.reload = callback; this.delay = delay; }, innerWidth: 800, innerHeight: 600, addEventListener(type, callback) { windowListeners.set(type, callback); } },
-    URLSearchParams,
+    window,
+    URL, URLSearchParams,
     fetch: async () => { throw new Error('fetch not configured'); },
   });
   vm.runInContext(script, context);
@@ -92,6 +103,9 @@ test('empty dashboard explains setup and refreshes while waiting for the first s
   }) });
   await page.context.load(false);
   assert.match(page.element('pending').textContent, /PUT \/api\/github-token/);
+  assert.equal(page.context.window.location.searchParams.get('week'), 'current');
+  assert.equal(page.context.window.location.searchParams.get('repo'), 'all');
+  assert.equal(page.context.window.location.searchParams.get('severity'), 'all');
   assert.equal(page.context.window.delay, 15000);
   needsToken = false;
   page.element('severity-filter').open = true;
@@ -773,6 +787,51 @@ test('week menu defaults to current and requests a selected older week', async (
   week.value = 'current';
   await week.listeners.get('change')();
   assert.doesNotMatch(request, /week=/);
+});
+
+test('a shared URL restores week, repo, and multiple severities before loading', async () => {
+  const severity = JSON.stringify(['severity/major', 'severity/critical']);
+  const page = pageHarness('http://example.test/?week=2026-12-18&repo=pingcap%2Ftidb&severity=' + encodeURIComponent(severity));
+  assert.equal(page.element('week').value, '2026-12-18');
+  assert.equal(page.element('repo').value, 'pingcap/tidb');
+  assert.equal(page.element('severity').value, severity);
+  let request = '';
+  page.context.fetch = async (url) => {
+    request = url;
+    return { ok: true, json: async () => ({ initialized: false, repo: 'pingcap/tidb', repos: [], repos_needing_init: [] }) };
+  };
+  await page.context.load(false);
+  assert.equal(new URL(request, 'http://example.test').searchParams.get('week'), '2026-12-18');
+  assert.equal(new URL(request, 'http://example.test').searchParams.get('repo'), 'pingcap/tidb');
+  assert.equal(new URL(request, 'http://example.test').searchParams.get('severity'), severity);
+});
+
+test('filter changes update a shareable URL and browser navigation restores controls', () => {
+  const page = pageHarness('http://example.test/?keep=1#chart');
+  const requests = [];
+  page.context.fetch = (url) => { requests.push(url); return new Promise(() => {}); };
+  page.element('week').value = '2026-12-18';
+  page.element('week').listeners.get('change')();
+  page.element('repo').value = 'pingcap/tidb';
+  page.element('repo').listeners.get('change')();
+  page.context.fillSeverities(['severity/major', 'severity/critical'], ['severity/major']);
+  page.element('severity-options').children[2].listeners.get('click')();
+  const url = page.context.window.location;
+  assert.equal(url.searchParams.get('week'), '2026-12-18');
+  assert.equal(url.searchParams.get('repo'), 'pingcap/tidb');
+  assert.equal(url.searchParams.get('severity'), '["severity/major","severity/critical"]');
+  assert.equal(url.searchParams.get('keep'), '1');
+  assert.equal(url.hash, '#chart');
+  assert.equal(page.context.window.history.calls.length, 3);
+  page.context.window.location = new URL('http://example.test/?week=current&repo=all&severity=all');
+  page.windowListeners.get('popstate')();
+  assert.equal(page.element('week').value, 'current');
+  assert.equal(page.element('repo').value, 'all');
+  assert.equal(page.element('severity').value, 'all');
+  assert.equal(page.context.window.history.calls.length, 3, 'popstate must not push another entry');
+  assert.equal(new URL(requests.at(-1), 'http://example.test').searchParams.get('week'), null);
+  assert.equal(new URL(requests.at(-1), 'http://example.test').searchParams.get('repo'), 'all');
+  assert.equal(new URL(requests.at(-1), 'http://example.test').searchParams.get('severity'), 'all');
 });
 
 test('week menu accepts a browser HTMLCollection for its options', () => {

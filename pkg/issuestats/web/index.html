@@ -506,6 +506,37 @@ function option(value, label) {
   return node;
 }
 
+function restoreFiltersFromURL() {
+  const params = new URLSearchParams(window.location.search);
+  const week = params.get("week") || "current";
+  const repo = params.get("repo") || "all";
+  if (!Array.from(weekSelect.children).some(function (item) { return item.value === week; })) {
+    weekSelect.appendChild(option(week, week));
+  }
+  if (!Array.from(repoSelect.children).some(function (item) { return item.value === repo; })) {
+    repoSelect.appendChild(option(repo, repo));
+  }
+  weekSelect.value = week;
+  repoSelect.value = repo;
+  severitySelect.value = params.get("severity") || "all";
+}
+
+function syncFiltersToURL(method) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("week", weekSelect.value || "current");
+  url.searchParams.set("repo", repoSelect.value || "all");
+  url.searchParams.set("severity", severitySelect.value || "all");
+  const next = url.pathname + url.search + url.hash;
+  if (next !== window.location.pathname + window.location.search + window.location.hash) {
+    window.history[method + "State"](null, "", next);
+  }
+}
+
+function navigateFilters(repoChanged) {
+  syncFiltersToURL("push");
+  return load(repoChanged);
+}
+
 function fillRepos(repos, selected) {
   const current = repoSelect.value || "all";
   repoSelect.replaceChildren(option("all", "All repos"));
@@ -553,7 +584,7 @@ function fillSeverities(names, selected) {
         const next = entry[0] === "all" ? [] : valid.includes(entry[0])
           ? valid.filter(function (name) { return name !== entry[0]; }) : valid.concat(entry[0]);
         fillSeverities(names, next);
-        load(false);
+        navigateFilters(false);
       });
       options.appendChild(button);
     });
@@ -1465,6 +1496,7 @@ async function load(repoChanged) {
     renderIssues();
     fillSeverities([], "all");
     fillWeeks([]);
+    syncFiltersToURL("replace");
     document.getElementById("dashboard").hidden = true;
     document.getElementById("open-note").hidden = true;
     return;
@@ -1477,6 +1509,7 @@ async function load(repoChanged) {
   }
   fillSeverities(names, selectedSeverityNames(summary));
   fillWeeks(summary.weeks);
+  syncFiltersToURL("replace");
   document.getElementById("dashboard").hidden = false;
   renderOpenNote(summary);
   renderCards(summary);
@@ -1488,9 +1521,13 @@ async function load(repoChanged) {
   renderIssues();
 }
 
-repoSelect.addEventListener("change", function () { load(true); });
-weekSelect.addEventListener("change", function () { return load(false); });
-severitySelect.addEventListener("change", function () { return load(false); });
+repoSelect.addEventListener("change", function () { navigateFilters(true); });
+weekSelect.addEventListener("change", function () { return navigateFilters(false); });
+severitySelect.addEventListener("change", function () { return navigateFilters(false); });
+window.addEventListener("popstate", function () {
+  restoreFiltersFromURL();
+  load(true);
+});
 document.getElementById("movement-history").addEventListener("click", function () {
   movementFullHistory = !movementFullHistory;
   if (currentSummary) {
@@ -1570,6 +1607,7 @@ document.addEventListener("keydown", function (event) {
     first.focus();
   }
 });
+restoreFiltersFromURL();
 load();
 </script>
 </body>
